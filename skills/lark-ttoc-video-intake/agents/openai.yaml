@@ -1,0 +1,4 @@
+interface:
+  display_name: "TTOC 本地成片入库"
+  short_description: "对话式防重上传成片，首次授权后持续复用登录"
+  default_prompt: "使用 $lark-ttoc-video-intake，在后台检查持久登录状态并只上传指定日期尚未入库的成片；不要让我操作 CMD。"

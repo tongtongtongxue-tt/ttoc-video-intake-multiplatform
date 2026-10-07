@@ -1,0 +1,37 @@
+# Private runtime data
+config.json
+*.sqlite
+*.sqlite3
+logs/
+*.log
+.env
+.env.*
+
+# Credentials and authorization artifacts
+*secret*
+*token*
+*credential*
+*auth-qrcode*
+*.pem
+*.key
+
+# Video and local media
+*.mp4
+*.mov
+*.mkv
+*.avi
+
+# Python and editor artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.idea/
+.vscode/
+
+# OS artifacts
+Thumbs.db
+.DS_Store
+
+# Local installation backups
+skill-backups/
+.skill-backups/
