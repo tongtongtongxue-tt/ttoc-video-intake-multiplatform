@@ -4,7 +4,7 @@
 
 普通同事只使用 Codex、Antigravity 或 Claude Code 对话，不打开 CMD，也不手动复制 Python 或飞书 CLI 命令。底层程序仍在本机后台执行，以便访问路径盘、计算文件指纹并向飞书传输附件。
 
-首次安装完成后，常用说法是：
+首次可以直接复制完整 Skill 文件夹到 Agent 技能目录；新建会话说“配置本机的 TTOC 成片入库”，由 Agent 按 installation-and-auth.md 检查并准备缺失环境、引导必要授权，再提供本人根目录和完整路径示例；目录可稍后提供。完成配置后，常用说法是：
 
 - “检查今天的新视频”：只扫描、匹配客户和检查防重，不写入飞书。
 - “上传今天的视频”：上传当天所有唯一匹配的新视频。
@@ -16,8 +16,8 @@ Agent 应在后台执行脚本，只报告客户名称、文件名、成功数�
 
 ## 授权复用规则
 
-1. App ID/App Secret 只在首次安装时配置一次。
-2. 飞书 user 只在首次使用时完成一次 Base 最小授权。
+1. App ID/App Secret 仅在首次个人配置缺少应用时填写；不在聊天中索取 Secret，已有配置不重绑。
+2. 飞书 user 首次使用通过 auth_minimal 完成七项必要权限授权；范围见 installation-and-auth.md，不申请整个 Base 域。
 3. 每次上传前执行 `auth status --json --verify`，仅用于确认保存的身份仍有效。
 4. 身份有效时直接继续，禁止再次生成授权链接。
 5. 只有登录过期、授权撤销或 user 身份不存在时，才重新授权一次。
@@ -31,7 +31,7 @@ Agent 应在后台执行脚本，只报告客户名称、文件名、成功数�
 
 1. 增加 `VERSION`，遵循 `主版本.次版本.修订号`。
 2. 运行 Skill 校验和脚本语法检查。
-3. 将整个仓库推送到企业私有 GitHub，并为稳定版本创建 Release。
+3. 经维护者明确要求后再推送企业私有 GitHub、创建 Release；测试脚本和安装器不会自动发布。
 4. 发布包不得包含 `%LOCALAPPDATA%\Codex\lark-ttoc-video-intake`、客户映射、飞书凭证、账本或日志。
 5. 在发布说明中写明版本号、主要变化和是否需要重新授权。普通代码更新默认不需要重新授权。
 
@@ -41,12 +41,12 @@ Agent 应在后台执行脚本，只报告客户名称、文件名、成功数�
 
 1. 从企业私有 GitHub 拉取最新版仓库，或下载并解压 Release。
 2. 打开当前智能体，提供仓库目录并说：“把这个仓库中的 TTOC Skill 更新到当前平台。”
-3. Agent 运行仓库根目录的 `install.ps1`，或调用 Skill 内的 `install_or_update.py --source <目录> --platform <平台>`。
+3. Agent 用本机 Python 调用发布包内的 `install_or_update.py --source <目录> --platform <平台>`，或通过 `scripts/run.cmd install_or_update` 调用；不要求用户放宽日常 PowerShell 策略。
 4. 更新器校验版本和 Python 语法，备份旧版本，再替换 Skill 代码。
 5. 更新成功后新建当前平台会话，使 Skill 列表重新加载。
 6. 说“检查飞书上传环境”。身份有效时不得重新授权。
 
-没有智能体可用时的备用方式：在仓库根目录运行 `install.ps1 -Platform codex|antigravity|claude-code`。
+文件夹整合包更新：解压到临时目录，把新文件夹路径交给 Agent 按上述更新器流程处理，不直接混合覆盖旧文件。同机多个 Agent 各自更新技能代码，共用本机私有配置和账本。也可选择完整新包的 Setup.cmd 更新原平台；已有 Python/CLI 时管理员可运行 `install.ps1 -Platform codex|antigravity|claude-code`。更新后新建会话，并先预览。
 
 更新器只替换所选平台 Skill 目录中的代码。以下个人数据保持原位：
 

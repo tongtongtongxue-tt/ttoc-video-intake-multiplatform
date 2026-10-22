@@ -1,159 +1,81 @@
-# 飞书 CLI 安装与最小权限授权
+# v1.6.4 安装与必要权限
 
-本流程用于给新同事、新电脑配置 TTOC 本地成片入库。目标是把“应用凭证配置”“用户授权”“Base 资源权限”分开处理，避免反复重绑 App ID/App Secret。
+## 首选：复制文件夹，由 Agent 完成部署
 
-## 1. 分发边界
+把整合包中的 `lark-ttoc-video-intake` 文件夹放进当前产品已确认支持的技能目录，保持 `lark-ttoc-video-intake/SKILL.md` 这一层级，不要多套一层文件夹。新建会话，说“配置本机的 TTOC 成片入库”。三个平台共用文件内容，但技能目录由各产品决定；无法发现技能时先确认当前产品版本的技能位置，不重复安装或授权。
 
-只把企业私有 GitHub 仓库或完整的 `lark-ttoc-video-intake` Skill 发布包交给同事，禁止同时复制以下本机运行数据：
+Agent 依次处理，不能把检查当成写入验收：
 
-```text
-%LOCALAPPDATA%\Codex\lark-ttoc-video-intake
-```
+1. 运行 `scripts/run.cmd auth_minimal --start`。若环境已可用，直接沿用下方授权流程；若报 Python/CLI 缺失，才准备运行时，不要重绑应用。
+2. Windows x64 缺环境时，告知将从 Python/飞书官方地址下载校验后的独立运行时到本机私有目录；由 Agent 执行包内 `scripts/prepare_runtime.ps1`。此脚本不需要预装 Python/Node.js，不安装 Agent、不登录飞书、不填写路径、不上传视频。`-DryRun` 只输出计划。
+3. 脚本受 PowerShell 执行策略约束。遇阻先读 `Get-ExecutionPolicy -List`；有组织策略则停止请 IT 审核。没有组织策略也不可静默放行：用户确认信任未签名包后，才可仅对此子进程使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill_dir>/scripts/prepare_runtime.ps1"`，不改永久策略。下载失败保留错误，不循环尝试或改用未知镜像。
+4. 环境就绪后重跑 `auth_minimal --start`。应用尚未配置时才引导官方 `config init` 向导，复用已有应用；Secret 在本机安全输入，不通过聊天索取。需要用户交互时结束本轮，不堵住授权链接。
+5. 完成下方最小授权，再询问本人成片根目录及一个完整视频路径示例。用户暂时不提供可停在待配置状态；不得生成制作者路径作为默认值。
+6. 只读自检及预览通过后，说明客户和待上传数量，经用户确认首次样本上传。以后直接聊天上传，底层脚本后台执行。
 
-该目录可能包含个人根路径、真实客户映射、防重账本和运行日志。每位同事必须在自己的电脑重新生成。
+共享包不包含私人配置、客户映射、凭证、账本、日志或视频。同机同一 Windows 用户可复用这些私有数据；不同电脑分别配置。已有环境时不强制运行环境准备脚本，不因为复制了新版技能就重新授权。
 
-最短安装顺序：
+## 原则
 
-1. 在仓库根目录使用 `install.ps1` 安装到 Codex、Antigravity 或 Claude Code；安装目标见仓库 `platforms` 目录。
-2. 重新打开所选平台，在新会话中说“配置 TTOC 成片路径”，由 Agent 引导选择并准备本机成片根目录。
-3. 在同一任务中说“检查飞书上传环境”。Agent 只在 CLI 缺失时安装 CLI，只在应用凭证尚未配置时配置一次，只在 user 身份无效时完成一次 Base 最小授权。
-4. 自检通过后，先说“检查今天的新视频”，确认无误后再说“上传今天的视频”。
+这是本地成片入库，不是通用飞书助手。已知 Base/table ID，因此不调用 +title-resolve、不申请 search:docs:read（搜索云文档）。
+不使用 auth login 默认全域、--domain base/all 或 --recommend。不勾选授权页“同时开通其他领域”。
+现有宽权限不会自动撤销；本版只改变新增授权请求，不能保证企业免审批。
 
-没有智能体可用时，才使用 `setup_colleague.cmd`、`self_check.cmd` 等双击入口作为备用方式。日常上传不要求同事打开 CMD。
+## 同事首次安装
 
-更新已有安装时重新拉取企业私有 GitHub 仓库并运行根目录 `install.ps1`。更新器校验版本和脚本后，只替换 Skill 代码；个人路径、客户映射、防重账本、日志及飞书凭证不在 Skill 目录中，因此不会被覆盖。旧代码保存在对应平台的 `skill-backups`；安装中断时恢复旧版本。
+另一种可选方式：完整发布包的 Setup.cmd → 选择平台 → 独立运行时/CLI 和 Skill 安装 → 新建 Agent 会话；不是文件夹安装方式的必要前置步骤。
+在新会话说“配置本机的 TTOC 成片入库”：应用配置（仅缺少时）→ 七项必要业务授权 → 询问本人根目录及一个完整视频路径示例 → setup_colleague --root ... --layout ... --json → 只读自检 → 预览 → 用户确认首次上传。
+可以先安装、稍后再提供路径；没有路径时停止在待配置状态，不写示例根目录、不扫描磁盘。已有配置不重复询问或覆盖。同一 Windows 用户下，各平台共享本机私有运行目录；不同电脑分别配置，不共享凭证或账本。
+需 Windows x64、能访问官方下载安装地址、能读本地视频和编辑目标飞书表。
+安装器不安装三个智能体产品本身，也不登录它们。Setup.cmd 先检查组织执行策略；若已配置则停止找 IT。未配置时先解释风险并要求输入 Y，确认后只对子安装进程使用临时 Bypass，不设置 CurrentUser/LocalMachine，不写注册表。拒绝或检查失败均停止。后续日常任务走 run.cmd/Python，不再依赖 .ps1。
+首次 new 只表示打开官方 config init 向导，不是 config init --new。已有应用选择既有 App ID/Secret；不要为 OAuth/表权限失败重绑。
+Secret 只在本机密码输入入口填写，不发到对话、日志或发布包。星号是掩码，不能按星号个数判断输入长度。
 
-## 2. 安装 CLI
+## 七项 scope（CLI 1.0.96 对应的既有预检及上传流程）
 
-```powershell
-npx @larksuite/cli@latest install
-```
+| scope | 原因 |
+|---|---|
+| base:app:read | 读取并核验目标 Base |
+| base:block:read | 核验 Base 中的数据表 |
+| base:field:read | 核验关联、附件及完成日期等字段 |
+| base:record:read | 查询客户，回查视频记录 |
+| base:record:create | 每条成片创建一行 |
+| base:record:update | 更新记录并挂载附件 |
+| docs:document.media:upload | 上传视频附件素材，不是云文档搜索 |
 
-Windows PowerShell 若因执行策略无法加载 `lark-cli.ps1`，使用同目录的 `lark-cli.cmd`，不要通过关闭系统安全策略解决。
+该集合是当前脚本/CLI 路线需要的七项业务权限，CLI 还会为登录续期自动加入 offline_access；不是对所有飞书接口的通用“最少权限”承诺。
+官方源码：[附件上传](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/base/record_upload_attachment.go)、[记录写入](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/base/record_upsert.go)、[标题搜索](https://github.com/larksuite/cli/blob/v1.0.96/shortcuts/base/base_resolve.go)。
+必要 scope 若受企业审批，必须审批；不改用别人身份、不切 bot 绕过。
 
-## 3. 选择本人路径并初始化
+## Agent 分两轮授权（不要等待网页造成卡住）
 
-让实际使用者先准备一个空间充足、长期固定且可读写的目录。推荐使用数据盘，例如：
+先运行本技能 scripts/run.cmd auth_minimal --start。
+脚本先静默检查身份和七项 scope；已满足直接返回 already_authorized。
+需授权时先返回原样 URL/device_code，不等待二维码。先向用户显示可点击的原样链接，再单独运行 scripts/run.cmd auth_minimal --qrcode "<原样URL>"，将返回的本地图片直接展示（不要仅发图片文件路径）。二维码失败/超时不影响已经拿到的链接，明确提示直接用链接。展示后结束本轮。
+用户确认完成后运行 scripts/run.cmd auth_minimal --complete "<本轮device_code>"，再 self_check --json。
+不得修改 URL、复用过期 code、反复轮询或把 code 放进共享文件。
 
-```text
-D:\TTOC成片
-E:\TTOC成片
-```
+## 首次安装没有弹出授权入口
 
-不要默认使用 C 盘，不要照抄技能制作者或其他同事的盘符，也不要使用会频繁断开的临时移动盘。目录结构保持 `<成片根目录>\<客户标识>\<日期>\<视频>`。
+- install.ps1/install_or_update.py 只安装技能文件，不执行用户授权。安装结束后由 Agent 运行上述 --start 流程，不能说部署全部完成。
+- v1.6.3 的 Setup.cmd 默认只安装，不启动授权或询问目录，这是正常的待配置状态。新建 Agent 会话后按上述流程继续；管理员显式运行 setup.ps1 -Authorize 才启动终端交互授权向导。
+- 若只提供了 Skill 文件夹、没运行完整安装包，先检查 CLI/应用配置，再发起授权。不能假设复制文件就自动出现二维码。
+- 向导先打印链接并尝试打开浏览器，再生成并尝试打开二维码图片。浏览器/图片未弹出时仍可复制已显示的链接；二维码不是必须完成的第二次授权。
+- 状态检查通过且七项权限齐全时，会明确提示“登录有效，无需再次扫码”和用户姓名；否则必须显示待授权入口或明确错误。
+- 网络失败、未配置应用、未返回链接/会话编号，都不算授权成功。不通过反复重绑 App ID/Secret 解决。
+- 本版已模拟测试上述显示与失败分支；同事实际机器的故障原因仍需其当次输出确认。
 
-Windows 最简方式是双击：
+已装 Python 的其他环境可等价运行 scripts/auth_minimal.py。
+普通上传仅静默检查有效身份，不应每次扫码。缺失必要权限时增补本集合，不扩大到搜索/通讯录/消息/邮箱/会议等。
+若 CLI 升级改变 scope，先检查该版本的原子命令定义；不要盲目扩权限。
 
-```text
-scripts\setup_colleague.cmd
-```
+## 三层问题分开排查
 
-也可以运行交互式向导：
+1. 应用凭证：只有明确凭证无效才修复 App ID/Secret；缺权限不是凭证无效。
+2. 用户授权：user 身份缺失、过期或缺 scope，才发起最小授权；核对实际操作者身份。
+3. 资源权限：当前 user 必须能访问客户表及编辑视频记录；由 Base 管理员处理，重新登录不会自动获得权限。
 
-```powershell
-python <skill_dir>\scripts\setup_colleague.py
-```
-
-向导只创建这台电脑的路径配置，不配置或保存 App Secret。配置已经存在时不会覆盖。
-
-## 4. 只配置一次应用凭证
-
-首次配置：
-
-```powershell
-lark-cli config init --new
-```
-
-使用既有飞书应用时选择手动输入现有 App ID 和 App Secret。配置完成后，不再因为 OAuth 授权失败、缺少 scope 或 Base 无访问权限而重复运行 `config init --new`，也不重置 App Secret。
-
-Secret 输入属于密码框：终端只显示一个 `*`、多个星号或完全不回显都可能是正常掩码；以配置验证结果为准，禁止把屏幕上的星号数量当成 Secret 长度。
-
-## 5. 首次授权只申请 Base 域
-
-TTOC 不使用 CLI 通用快速开始里的 `auth login --recommend`，也不使用 `--domain all`。它们会请求与当前入库无关的常用权限。
-
-使用 split-flow 发起最小授权：
-
-```powershell
-lark-cli auth login --domain base --no-wait --json
-```
-
-Agent 从返回中取得原样 `verification_url` 和 `device_code`，生成二维码并把链接与二维码交给用户；用户完成网页操作后，Agent 在下一轮执行：
-
-```powershell
-lark-cli auth login --device-code <device_code>
-```
-
-不得缓存或复用过期的链接和 device code。
-
-## 6. 网页授权页判断
-
-在“确定开通并授权以下权限吗”页面：
-
-- 保持“一并开通并授权消息与群组、通讯录、云空间、文档、多维表格、幻灯片、妙记、邮箱、应用的权限（部分需审核）”复选框未勾选。
-- 不为 TTOC 前期流程开通任务、任务清单、企业邮箱、妙记等权限。
-- 若这些无关权限已出现在上方“需审核权限”列表，说明本轮请求范围过大。取消或关闭该授权页，重新运行 `auth login --domain base --no-wait --json` 生成新链接。
-- 不通过重填 App ID/App Secret 修复这一问题；凭证配置与授权范围是两个独立层级。
-
-## 7. 验证身份
-
-完成 device flow 后运行：
-
-```powershell
-lark-cli auth status --json --verify
-```
-
-必须确认：
-
-- `verified=true`。
-- `identities.user.status` 有效。
-- 当前 user 的姓名和 open_id 属于实际操作者。
-
-所有 TTOC 查询和写入继续显式带 `--as user`，不自动切换 bot。
-
-验证成功后，飞书 CLI 会在当前 Windows 用户下保存登录状态。之后每次上传只静默运行上述状态验证：
-
-- 验证仍有效：直接上传，禁止再次展示授权链接或二维码。
-- 明确过期、被撤销或 user 身份不存在：发起一次新的 Base 最小授权。
-- 缺 scope：只增补缺失 scope，不重配应用凭证。
-- Base 无权访问：联系 Base 管理员处理资源权限，不重新登录。
-
-因此“每次上传前检查身份”不等于“每次上传都授权”。若同一台电脑、同一 Windows 账号仍然每次要求授权，应先检查 CLI 凭证保存目录、是否换了 Windows 账号、是否有清理软件删除凭证；禁止用反复重置 Secret 作为解决办法。
-
-## 8. 只按真实缺口增量授权
-
-运行 TTOC 预检。若 CLI 返回 `missing_scopes`，只选择错误列出的一个可满足 scope，重新发起：
-
-```powershell
-lark-cli auth login --scope "<missing_scope>" --no-wait --json
-```
-
-完成授权后使用原 user 身份重试。不要为了省步骤改成 `--recommend` 或 `--domain all`。
-
-权限问题按三层判断：
-
-1. 凭证无效：只有明确返回 App ID/App Secret 校验失败时才重新配置凭证。
-2. 缺少 scope：按 `missing_scopes` 做最小增量授权；需要后台开通时使用错误中的原始 `console_url`。
-3. Base 资源 ACL：让 Base 所有者给当前 user 访问「Koala Global 运营系统」及目标表的权限；不重置凭证、不换 bot 绕过。
-
-## 9. 入库前验证
-
-至少验证当前 user 能读取：
-
-- Base `Koala Global 运营系统`。
-- 「视频发布记录」。
-- 「TTOC客户管理表」。
-- 两张表的字段结构与一条已知记录。
-
-验证通过后再执行 `batch_intake.py --date today --commit`。授权页通过不等于资源权限已经正确，必须以 Base 预检结果为准。
-
-## 10. 日常使用入口
-
-完成以上首次配置后，同事直接在当前智能体中说：
-
-- “检查今天的新视频”——只预览，不上传。
-- “上传今天的视频”——上传当天全部唯一匹配的新视频。
-- “上传客户代号A 9.30 的视频”——上传指定客户和日期。
-- “统计本月上传情况”——只读汇总本机日志。
-
-Agent 在后台执行命令，只向同事显示客户、视频数量、成功/跳过/失败、视频编号和记录 ID，不展示附件分片或大段 CLI 原始输出。
+搜索权限旧页面仍出现时，关闭旧授权页，改由本版 auth_minimal 生成新请求。不要重复重置 Secret。
+CLI 通用绑定提示即使建议 auth login --recommend，也不能用于本技能；返回本页的 auth_minimal 入口，不为上传扩大授权范围。
+首次跑通授权后还应先预览一个明确客户目录，再经同事明确要求上传一个样本。
+授权完成不等于写入已经验证；只读自检也不证明有全部写入权限。

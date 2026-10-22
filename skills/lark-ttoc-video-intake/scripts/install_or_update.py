@@ -33,6 +33,12 @@ REQUIRED_FILES = (
     "scripts/local_intake.py",
     "scripts/self_check.py",
     "scripts/install_or_update.py",
+    "scripts/folder_layout.py",
+    "scripts/auth_minimal.py",
+    "scripts/run.ps1",
+    "scripts/run.cmd",
+    "scripts/run_task.py",
+    "scripts/prepare_runtime.ps1",
 )
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 PLATFORMS = ("codex", "antigravity", "antigravity-cli", "claude-code")
@@ -50,8 +56,12 @@ class InstallError(RuntimeError):
 
 
 def default_destination(platform: str) -> Path:
+    if platform == "codex":
+        modern = Path.home() / ".agents" / "skills" / SKILL_NAME
+        legacy = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "skills" / SKILL_NAME
+        # Update an existing legacy installation instead of creating a stale duplicate.
+        return legacy if legacy.exists() and not modern.exists() else modern
     roots = {
-        "codex": Path.home() / ".codex" / "skills",
         "antigravity": Path.home() / ".gemini" / "config" / "skills",
         "antigravity-cli": Path.home() / ".gemini" / "antigravity-cli" / "skills",
         "claude-code": Path.home() / ".claude" / "skills",
@@ -141,7 +151,7 @@ def offline_self_check(destination: Path) -> dict[str, Any]:
     if not config_path.exists():
         return {
             "status": "setup_required",
-            "message": "Skill 已安装；请先运行 setup_colleague.cmd 选择本机成片路径。",
+            "message": "Skill 已安装；请通过安装包 setup.ps1 或智能体选择本人根目录和目录模板。",
         }
     completed = subprocess.run(
         [
@@ -172,12 +182,31 @@ def offline_self_check(destination: Path) -> dict[str, Any]:
 
 def install(args: argparse.Namespace) -> dict[str, Any]:
     source = resolve_source(args.source)
+    raw_destination = Path(args.destination).expanduser().absolute() if args.destination else default_destination(args.platform).absolute()
+    import stat
+    for current in (raw_destination, *raw_destination.parents):
+        if current.exists() and (current.is_symlink() or getattr(current.lstat(), "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+            raise InstallError("unsafe_destination", "安装位置不能经过链接或目录联接。")
     destination = (
         Path(args.destination).expanduser().resolve()
         if args.destination
         else default_destination(args.platform).resolve()
     )
     source_info = validate_skill(source)
+    if destination.name != SKILL_NAME:
+        raise InstallError("unsafe_destination", "目标必须是独立的 lark-ttoc-video-intake 技能目录。")
+    private_root = runtime_config_path().parent.resolve()
+    if destination == private_root or private_root in destination.parents or destination in private_root.parents:
+        raise InstallError("unsafe_destination", "不得把运行数据目录作为 Skill 安装位置。")
+    if source != destination and (source in destination.parents or destination in source.parents):
+        raise InstallError("unsafe_destination", "源目录和目标目录不能互相包含。")
+    import stat
+    for current in (destination, *destination.parents):
+        if current.exists() and (current.is_symlink() or getattr(current.lstat(), "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+            raise InstallError("unsafe_destination", "安装位置不能经过链接或目录联接。")
+    for current in source.rglob("*"):
+        if current.is_symlink() or getattr(current.lstat(), "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            raise InstallError("unsafe_source", "发布包不能包含链接或目录联接。")
 
     if source == destination:
         return {
@@ -307,6 +336,7 @@ def print_human(result: dict[str, Any]) -> None:
     if isinstance(self_check, dict):
         print(f"本地自检：{self_check.get('message')}")
     print("个人路径、客户映射、防重账本、日志和飞书凭证均未复制或覆盖。")
+    print("此命令仅安装/更新技能；本地自检不代表已完成飞书授权。首次部署须继续最小授权和联网自检。")
     print("请新建当前平台会话加载新版本；日常上传直接向智能体提出自然语言请求。")
 
 

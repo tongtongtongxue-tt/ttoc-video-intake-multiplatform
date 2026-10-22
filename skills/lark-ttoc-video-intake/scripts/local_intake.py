@@ -345,6 +345,7 @@ def scan_command(args: argparse.Namespace) -> None:
             try:
                 current = path.stat()
                 result["size_bytes"] = current.st_size
+                result["mtime_ns"] = current.st_mtime_ns
                 result["mtime_utc"] = datetime.fromtimestamp(
                     current.st_mtime, timezone.utc
                 ).isoformat(timespec="seconds")
@@ -366,6 +367,12 @@ def scan_command(args: argparse.Namespace) -> None:
                         result["hash_source"] = "cache"
                     else:
                         fingerprint = sha256_file(path)
+                        after_hash = path.stat()
+                        if (after_hash.st_size, after_hash.st_mtime_ns) != (current.st_size, current.st_mtime_ns):
+                            result.update(state="unstable", stable=False)
+                            has_failure = True
+                            results.append(result)
+                            continue
                         result["hash_source"] = "computed"
                         if not args.no_hash_cache:
                             fingerprint_cache_upsert(

@@ -1,3 +1,5 @@
 @echo off
 setlocal
-python "%~dp0batch_intake.py" --date today --commit %*
+call "%~dp0run.cmd" batch_intake --date today --commit --summary-only %*
+set "TTOC_EXIT=%ERRORLEVEL%"
+exit /b %TTOC_EXIT%

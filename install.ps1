@@ -16,7 +16,8 @@ $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $skillName = "lark-ttoc-video-intake"
 $skillSource = Join-Path $repoRoot "skills\$skillName"
 $installer = Join-Path $skillSource "scripts\install_or_update.py"
-$python = Get-Command python -ErrorAction Stop
+$portable = Join-Path $env:LOCALAPPDATA 'Codex\lark-ttoc-video-intake\tools\python\python.exe'
+$python = if (Test-Path -LiteralPath $portable -PathType Leaf) { $portable } else { (Get-Command python -ErrorAction Stop).Source }
 
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "Installer not found: $installer"
@@ -52,7 +53,7 @@ foreach ($item in $requested) {
         }
     } else {
         $relative = switch ($item) {
-            "codex" { ".codex\skills\$skillName" }
+            "codex" { ".agents\skills\$skillName" }
             "antigravity" { ".agents\skills\$skillName" }
             "claude-code" { ".claude\skills\$skillName" }
         }
@@ -76,10 +77,11 @@ foreach ($target in $targets) {
         $arguments += "--dry-run"
     }
 
-    & $python.Source @arguments
+    & $python @arguments
     if ($LASTEXITCODE -ne 0) {
         throw "Installation failed: $($target.Platform)"
     }
 }
 
 Write-Host "All targets completed. Start a new agent session to load the Skill."
+Write-Host "This command installs Skill files only. It does NOT complete Feishu authorization."

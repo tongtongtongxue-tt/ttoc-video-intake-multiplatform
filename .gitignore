@@ -35,3 +35,4 @@ Thumbs.db
 # Local installation backups
 skill-backups/
 .skill-backups/
+dist/

@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_intake as batch
 import local_intake as intake
 
@@ -57,7 +58,8 @@ def resolve_cli(config: dict[str, Any]) -> str | None:
     if configured:
         path = Path(str(configured)).expanduser()
         return str(path.resolve()) if path.exists() else None
-    candidate = shutil.which("lark-cli.cmd") or shutil.which("lark-cli")
+    portable = batch.runtime_root() / "tools" / "lark-cli.exe"
+    candidate = (str(portable) if portable.is_file() else None) or shutil.which("lark-cli.cmd") or shutil.which("lark-cli")
     return str(Path(candidate).resolve()) if candidate else None
 
 
@@ -127,6 +129,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         add_check(checks, "config", "fail", error.message, code=error.code, path=str(config_path))
         return finish(checks, version, args.offline)
     add_check(checks, "config", "pass", "本机配置可读取。", path=str(config_path))
+    try:
+        batch.folder_layout.validate_layout(config.get("layout", batch.folder_layout.DEFAULT_LAYOUT))
+        add_check(checks, "layout", "pass", config.get("layout", batch.folder_layout.DEFAULT_LAYOUT))
+    except ValueError as error:
+        add_check(checks, "layout", "fail", str(error))
 
     root_value = config.get("root")
     root = Path(str(root_value)).expanduser().resolve() if root_value else None

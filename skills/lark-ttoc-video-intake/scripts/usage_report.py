@@ -8,13 +8,16 @@ import json
 import os
 import sys
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-TIMEZONE = ZoneInfo("Asia/Shanghai")
+try:
+    TIMEZONE = ZoneInfo("Asia/Shanghai")
+except ZoneInfoNotFoundError:
+    TIMEZONE = timezone(timedelta(hours=8))
 
 
 if hasattr(sys.stdout, "reconfigure"):

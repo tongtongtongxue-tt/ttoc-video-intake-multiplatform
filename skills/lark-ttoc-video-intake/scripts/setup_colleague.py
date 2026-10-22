@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import folder_layout
 
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -84,13 +86,14 @@ def auth_is_valid(executable: str | None) -> bool:
         payload = json.loads(completed.stdout)
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return False
-    return completed.returncode == 0 and payload.get("verified") is True
+    return completed.returncode == 0 and payload.get("verified") is True and payload.get("identity") == "user"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", help="This computer's absolute intake root")
     parser.add_argument("--config", help="Override runtime config path")
+    parser.add_argument("--layout", help="Storage template; ask the colleague before choosing")
     parser.add_argument("--create-root", action="store_true", help="Create the root when missing")
     parser.add_argument("--dry-run", action="store_true", help="Validate and show the plan without writing")
     parser.add_argument("--json", action="store_true", help="Print structured JSON")
@@ -113,7 +116,19 @@ def main() -> int:
         return 0
 
     try:
+        if not args.root and not interactive:
+            raise ValueError("请先询问同事的成片根目录及目录层级，再提供 --root 和 --layout。")
         root = resolve_root(args.root or ask_root())
+        layout = args.layout
+        if not layout and interactive:
+            print("请选择自己的存片习惯，不需要移动或重命名视频：")
+            for index, item in enumerate(folder_layout.PRESETS, 1):
+                print(f"{index}. {item}")
+            selection = input("输入编号，或输入自定义模板：").strip()
+            layout = folder_layout.PRESETS[int(selection)-1] if selection.isdigit() and 1 <= int(selection) <= len(folder_layout.PRESETS) else selection
+        if not layout:
+            raise ValueError("首次配置必须提供 --layout；禁止替同事猜测目录结构。")
+        folder_layout.validate_layout(layout)
         ensure_root(root, args.create_root, interactive, args.dry_run)
     except (OSError, ValueError) as error:
         result = {"ok": False, "error": str(error), "config_path": str(config_path)}
@@ -131,6 +146,7 @@ def main() -> int:
         str(root),
         "--config",
         str(config_path),
+        "--layout", layout,
     ]
     if not args.dry_run:
         completed = subprocess.run(init_command, text=True, capture_output=True, encoding="utf-8")
@@ -140,12 +156,11 @@ def main() -> int:
             print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else f"配置未完成：{message}")
             return completed.returncode
 
-    lark_cli = command_name("lark-cli")
+    portable = config_path.parent / "tools" / "lark-cli.exe"
+    lark_cli = str(portable) if portable.is_file() else command_name("lark-cli")
     checks = {
-        "node": command_name("node") is not None,
-        "npx": command_name("npx") is not None,
         "lark_cli": lark_cli is not None,
-        "feishu_user_authorized": auth_is_valid(lark_cli),
+        "feishu_user_authorized": auth_is_valid(lark_cli) if not args.dry_run else None,
     }
     next_steps = []
     if not checks["lark_cli"]:
@@ -162,6 +177,7 @@ def main() -> int:
         "ok": True,
         "dry_run": args.dry_run,
         "root": str(root),
+        "layout": layout,
         "config_path": str(config_path),
         "prerequisites": checks,
         "next_steps": next_steps,
