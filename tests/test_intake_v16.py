@@ -22,6 +22,19 @@ import onboard
 
 
 class LayoutTests(unittest.TestCase):
+    def test_raw_footage_is_excluded(self):
+        self.video('客户甲/11.19/1.mp4')
+        self.video('客户甲/11.19素材/2.mp4')
+        self.video('客户甲/11.19 素材/3.mp4')
+        self.video('素材客户/11.19/4.mp4')
+        self.video('客户乙/11.19待剪/5.mp4')
+        jobs, issues = layout.discover(self.root, '2026-11-19', None)
+        self.assertEqual(issues, [])
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]['folder'], self.root/'客户甲/11.19')
+        with self.assertRaises(ValueError):
+            layout.explicit_folder(self.root, self.root/'客户甲/11.19素材', '客户甲')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='ttoc-test-')
         self.root = Path(self.tmp.name)

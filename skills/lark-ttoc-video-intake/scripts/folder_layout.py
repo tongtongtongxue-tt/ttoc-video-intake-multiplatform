@@ -30,7 +30,7 @@ def safe_children(parent, root):
     # An inaccessible directory is an error, never silently treated as empty.
     children = []
     for child in parent.iterdir():
-        if intake.is_hidden(child) or child.name.startswith("~$") or is_link(child):
+        if "素材" in child.name or intake.is_hidden(child) or child.name.startswith("~$") or is_link(child):
             continue
         if child.is_dir():
             child.resolve().relative_to(root)
@@ -41,6 +41,8 @@ def safe_children(parent, root):
 def discover(root, date_hint, ready_marker, layout=DEFAULT_LAYOUT):
     parts = validate_layout(layout)
     root = root.resolve(strict=True)
+    if any("素材" in part for part in root.parts):
+        raise ValueError("成片根目录不能位于含‘素材’名称的文件夹中。")
     jobs, issues = [], []
     examined = 0
 
@@ -84,6 +86,8 @@ def explicit_folder(root, folder, customer):
         raise ValueError("--folder 必须是绝对路径。")
     root = root.resolve(strict=True)
     resolved = supplied.resolve(strict=True)
+    if any("素材" in part for part in supplied.parts + resolved.parts):
+        raise ValueError("含‘素材’名称的文件夹属于拍摄素材，不参与成片审查或上传。")
     resolved.relative_to(root)
     if not resolved.is_dir():
         raise ValueError("--folder 不是文件夹。")

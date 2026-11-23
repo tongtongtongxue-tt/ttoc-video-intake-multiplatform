@@ -70,6 +70,8 @@ def date_parts(value: str) -> tuple[int | None, int, int] | None:
 
 
 def date_matches(folder_name: str, requested: str) -> bool:
+    if "素材" in folder_name or not re.fullmatch(r"[\d\s.\-_/年月日]+", folder_name):
+        return False
     expected = date_parts(requested)
     actual = date_parts(folder_name)
     if not expected or not actual:
