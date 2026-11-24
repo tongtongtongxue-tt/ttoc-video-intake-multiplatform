@@ -44,6 +44,8 @@ def main():
     action.add_argument("--complete", metavar="DEVICE_CODE")
     action.add_argument("--qrcode", metavar="VERIFICATION_URL")
     parser.add_argument("--cli")
+    parser.add_argument("--reauthorize", action="store_true",
+                        help="Use with --start only after confirming first login or invalid user authorization.")
     args = parser.parse_args()
     if not args.start and not args.complete and not args.qrcode:
         emit({"scopes": SCOPES, "excluded": ["search:docs:read"],
@@ -54,25 +56,47 @@ def main():
         payload = qrcode(cli, args.qrcode)
         emit(payload)
         return 0 if payload["ok"] else 2
-    if args.start:
+    requested_scopes = list(SCOPES)
+    if args.reauthorize and not args.start:
+        parser.error("--reauthorize requires --start")
+    if args.start and not args.reauthorize:
         status = subprocess.run(
             [cli.executable, "auth", "status", "--json", "--verify"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=cli.environment, timeout=30)
-        state = batch.json_from_output(status.stdout) or {}
+        state = batch.json_from_output(status.stdout) or batch.json_from_output(status.stderr) or {}
+        # A failed check is not evidence that fresh consent is needed.
+        if status.returncode != 0 or state.get("ok") is False or not state.get("identities"):
+            emit({"ok": False, "status": "authorization_check_failed",
+                  "message": "身份检查失败或响应不完整，未发起扫码、未增加权限。请检查网络、CLI版本和应用配置；不要重置Secret。"})
+            return 2
         user = state.get("identities", {}).get("user", {})
         granted = user.get("scope", [])
         if isinstance(granted, str):
             granted = granted.replace(",", " ").split()
+        if not isinstance(granted, list):
+            emit({"ok": False, "status": "authorization_check_failed",
+                  "message": "无法识别权限列表，未发起授权。请核查CLI响应格式。"})
+            return 2
         if status.returncode == 0 and state.get("verified") is True and state.get("identity") == "user" and set(SCOPES) <= set(granted or []):
             emit({"ok": True, "status": "already_authorized", "user_name": user.get("userName"),
                   "message": "当前用户登录有效且必要权限齐全，无需再次扫码。"})
             return 0
+        if state.get("verified") is True and state.get("identity") == "user":
+            if "scope" not in user:
+                emit({"ok": False, "status": "authorization_check_failed",
+                      "message": "有效身份未返回权限列表，不能推断缺少全部权限；未发起授权。"})
+                return 2
+            requested_scopes = [scope for scope in SCOPES if scope not in granted]
+        else:
+            emit({"ok": False, "status": "identity_requires_diagnosis",
+                  "message": "当前用户身份未通过验证；先核查是否登录过期、授权撤销、CLI/profile切换或网络问题。未自动发起扫码或扩大权限。"})
+            return 2
     argv = ["auth", "login"]
     if args.complete:
         argv += ["--device-code", args.complete, "--json"]
     else:
-        argv += ["--scope", " ".join(SCOPES), "--no-wait", "--json"]
+        argv += ["--scope", " ".join(requested_scopes), "--no-wait", "--json"]
     result = subprocess.run([cli.executable, *argv], capture_output=True, text=True,
                             encoding="utf-8", errors="replace", env=cli.environment, timeout=60)
     payload = batch.json_from_output(result.stdout) or batch.json_from_output(result.stderr)

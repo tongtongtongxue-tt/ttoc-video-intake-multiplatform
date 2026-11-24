@@ -3,7 +3,7 @@ name: lark-ttoc-video-intake
 description: 上传本地成片到 Koala Global 视频发布记录；支持个人目录模板、客户/合同定位、本地防重、补传、安装配置与用量统计。不处理机器人聊天附件。
 ---
 
-# TTOC 成片入库 v1.6.5
+# TTOC 成片入库 v1.6.7
 
 ## 文件夹安装与首次使用
 同一个完整 `lark-ttoc-video-intake` 文件夹可放入当前 Agent 的技能目录；不能只复制 SKILL.md。首次配置先读 references/installation-and-auth.md：检查环境，缺运行时由 Agent 使用包内 prepare_runtime.ps1 准备，再引导最小飞书授权、本人路径配置和预览。安装文件不等于已授权或已可上传；用户可以稍后提供路径。已有环境和配置直接复用，普通上传不重复安装。
@@ -51,6 +51,7 @@ Windows：从本 SKILL.md 的实际目录定位 scripts/run.cmd（绝对路径�
 成片与素材隔离：任一目录层级名称含“素材”均排除，不审查、不统计、不上传，包括“11.19素材”“11.19 素材”。日期层只匹配纯日期名称（如“11.19”“2026-11-19”），不从“日期+文字”提取日期。显式指定素材目录也拒绝。不得因此删除本地素材、历史账本或已有飞书记录。
 
 ## 权限与身份
+v1.6.7：默认 auth_minimal --start 检查失败时停止，不把网络异常当作需要扫码；有效 user 仅增补缺失的白名单权限。首次登录或已确认用户授权失效时，说明原因后执行 auth_minimal --start --reauthorize，再按原二维码和 --complete 流程完成。未知错误或资源ACL不足不得使用该开关；不得承诺永久免扫码。
 固定 Base/table ID 已在脚本中提供，不按标题搜索运营系统，禁止为本流程调用 +title-resolve。
 首次或明确失效时运行 auth_minimal --start，只申请固定的 7 项 scope，不用 --domain base/all 或 --recommend。
 首次部署不能把“技能文件已安装”当作“已授权”。--start 返回等待授权时，先展示原样链接，再单独运行 auth_minimal --qrcode "<原样URL>" 并展示二维码图片；二维码失败仍保留链接。结束本轮，用户确认后才 --complete。仅已验证的 already_authorized 可明确提示无需扫码；没有链接且未验证登录时须报告未完成，不能静默结束。

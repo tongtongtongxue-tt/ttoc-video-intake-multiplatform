@@ -182,16 +182,14 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
     def test_auth_new_only_seven_scopes(self):
-        responses = [subprocess.CompletedProcess([], 1, '{}', ''),
-                     subprocess.CompletedProcess([], 0, json.dumps({'verification_url':'https://example.invalid/consent','device_code':'test-code'}), ''),
-                     subprocess.CompletedProcess([], 0, '', '')]
-        with patch.object(sys,'argv',['auth','--start']), patch.object(batch,'runtime_root',return_value=self.root), patch.object(batch,'LarkCLI',return_value=self.mocks()), patch.object(auth_minimal.subprocess,'run',side_effect=responses) as run, redirect_stdout(io.StringIO()):
+        responses = [subprocess.CompletedProcess([], 0, json.dumps({'verification_url':'https://example.invalid/consent','device_code':'test-code'}), '')]
+        with patch.object(sys,'argv',['auth','--start','--reauthorize']), patch.object(batch,'runtime_root',return_value=self.root), patch.object(batch,'LarkCLI',return_value=self.mocks()), patch.object(auth_minimal.subprocess,'run',side_effect=responses) as run, redirect_stdout(io.StringIO()):
             self.assertEqual(auth_minimal.main(), 0)
-            command = run.call_args_list[1].args[0]
+            command = run.call_args_list[0].args[0]
             self.assertNotIn('--domain', command)
             self.assertEqual(set(command[command.index('--scope')+1].split()), set(auth_minimal.SCOPES))
             self.assertIn('--no-wait', command)
-            self.assertEqual(run.call_count, 2, 'Starting authorization must not wait for QR rendering')
+            self.assertEqual(run.call_count, 1, 'Starting authorization must not wait for QR rendering')
 
     def test_qr_timeout_preserves_url(self):
         url = 'https://example.invalid/consent?a=1%2B2&b=test'
@@ -211,14 +209,14 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue(Path(result['qrcode_path']).is_file())
 
     def test_missing_link_not_authorized(self):
-        responses = [subprocess.CompletedProcess([],0,'{}',''),subprocess.CompletedProcess([],0,'{"ok":true}','')]
+        responses = [subprocess.CompletedProcess([],0,json.dumps({'verified':True,'identity':'user','identities':{'user':{'scope':[]}}}),''),subprocess.CompletedProcess([],0,'{"ok":true}','')]
         output = io.StringIO()
         with patch.object(sys,'argv',['auth','--start']), patch.object(batch,'LarkCLI',return_value=self.mocks()), patch.object(auth_minimal.subprocess,'run',side_effect=responses), redirect_stdout(output):
             self.assertEqual(auth_minimal.main(),2)
         self.assertEqual(json.loads(output.getvalue())['status'],'authorization_response_invalid')
 
     def test_authorization_error_no_qr_or_config_reset(self):
-        responses = [subprocess.CompletedProcess([],1,'{}',''),subprocess.CompletedProcess([],2,'','{"ok":false,"error":{"message":"test permission failure"}}')]
+        responses = [subprocess.CompletedProcess([],0,json.dumps({'verified':True,'identity':'user','identities':{'user':{'scope':[]}}}),''),subprocess.CompletedProcess([],2,'','{"ok":false,"error":{"message":"test permission failure"}}')]
         with patch.object(sys,'argv',['auth','--start']), patch.object(batch,'LarkCLI',return_value=self.mocks()), patch.object(auth_minimal.subprocess,'run',side_effect=responses) as run, redirect_stdout(io.StringIO()):
             self.assertEqual(auth_minimal.main(),2)
             self.assertEqual(run.call_count,2)
