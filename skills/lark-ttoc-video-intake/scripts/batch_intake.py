@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfoNotFoundError
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import local_intake as intake
 import folder_layout
+import review_rules
 
 
 def intake_timezone(name):
@@ -167,6 +168,8 @@ def default_config() -> dict[str, Any]:
         "log_dir": None,
         "lark_cli": None,
         "auto_cache_customers": True,
+        "review_policy": {"max_new_files": 30, "max_file_bytes": None, "max_batch_bytes": None},
+        "name_review_groups": [],
         "base": {
             "url": "https://mxv5aczfgao.feishu.cn/base/KVpvbBlL4aOepUsoyoscwyZZnMe?table=tblLZArVLQYN1sCN&view=vewaR5wrjM",
             "base_token": "KVpvbBlL4aOepUsoyoscwyZZnMe",
@@ -563,7 +566,8 @@ def configured_customer(config: dict[str, Any], folder_name: str) -> tuple[str, 
     return matches[0] if matches else None
 
 
-def search_customer(cli: LarkCLI, config: dict[str, Any], folder_name: str) -> dict[str, str]:
+def search_customer(cli: LarkCLI, config: dict[str, Any], folder_name: str,
+                    suggest: bool = True) -> dict[str, str]:
     base = config["base"]
     fields = base["fields"]
     contract_hint = extract_contract(folder_name)
@@ -608,6 +612,26 @@ def search_customer(cli: LarkCLI, config: dict[str, Any], folder_name: str) -> d
             if folder_key and folder_key in intake.normalize_text(item["customer_name"])
         ]
     if len(candidates) != 1:
+        if not candidates and not contract_hint and suggest:
+            suggestions = {}
+            try:
+                variants = review_rules.name_variants(folder_name, config.get("name_review_groups", []))
+            except (ValueError, TypeError) as error:
+                raise WorkflowError("invalid_review_config", str(error)) from error
+            for variant in variants:
+                try:
+                    match = search_customer(cli, config, variant, suggest=False)
+                    suggestions[match["record_id"]] = match
+                except WorkflowError as error:
+                    if error.code != "customer_not_unique":
+                        raise
+                    for item in error.details.get("candidates", []):
+                        suggestions[(item["contract_no"], item["customer_name"])] = item
+            if suggestions:
+                raise WorkflowError("customer_name_review_required",
+                    "发现疑似同音字差异；请核对运营系统姓名和合同号，修正客户目录或输入后重新审查。未自动关联或改名。",
+                    {"folder": folder_name, "candidates": list(suggestions.values()),
+                     "next_action": "correct_name_and_preview"})
         raise WorkflowError(
             "customer_not_unique",
             "客户目录无法唯一匹配飞书客户。",
@@ -1366,6 +1390,7 @@ def compact_result(report: dict[str, Any]) -> dict[str, Any]:
         "metrics": report.get("metrics"),
         "issues": report.get("issues"),
         "error": report.get("error"),
+        "review": report.get("review"),
         "files": [
             {
                 "customer": item.get("customer_name") or item.get("customer_folder"),
@@ -1461,6 +1486,7 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                     jobs, issues = folder_layout.discover(root, iso_date, ready_marker,
                         args.layout or config.get("layout", folder_layout.DEFAULT_LAYOUT))
                     if args.customer:
+                        discovered_labels = sorted({job["customer_folder"] for job in jobs})
                         requested = configured_customer(config, args.customer)
                         def selected(job):
                             if intake.normalize_text(job["customer_folder"]) == intake.normalize_text(args.customer):
@@ -1469,7 +1495,13 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                             return bool(requested and candidate and requested[1]["record_id"] == candidate[1]["record_id"])
                         jobs = [job for job in jobs if selected(job)]
                         if not jobs:
-                            raise WorkflowError("customer_folder_not_found", "未唯一定位客户目录，请提供 --folder 与 --customer。")
+                            try:
+                                variants = review_rules.name_variants(args.customer, config.get("name_review_groups", []))
+                            except (ValueError, TypeError) as error:
+                                raise WorkflowError("invalid_review_config", str(error)) from error
+                            possible = [label for label in discovered_labels if label in variants]
+                            raise WorkflowError("customer_folder_not_found", "未唯一定位客户目录，请核对输入或提供 --folder 与 --customer；本地候选不代表飞书客户已核验。",
+                                                {"input": args.customer, "local_folder_candidates": possible})
                 # Avoid linked media escaping a user-approved directory.
                 for job in jobs:
                     for media in Path(job["folder"]).iterdir():
@@ -1540,6 +1572,17 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                 "批次包含不稳定、过大、不可读或待人工核对的文件，未开始写入。",
                 {"blocked_files": [item.get("file_name") for item in blocked]},
             )
+
+        try:
+            report["review"] = review_rules.review_batch(report, config)
+        except (ValueError, TypeError) as error:
+            raise WorkflowError("invalid_review_config", str(error)) from error
+        approval = getattr(args, "approve_review", None)
+        if approval and approval != report["review"]["token"]:
+            raise WorkflowError("review_changed", "文件清单、客户或配置已变化，旧确认失效。请重新审查。")
+        if args.commit and report["review"]["required"] and not approval:
+            raise WorkflowError("batch_review_required", "本批数量或大小异常，请展示明细并取得确认后再上传。",
+                                {"next_action": "show_report_and_request_confirmation"})
 
         if args.commit:
             assert cli is not None
@@ -1682,6 +1725,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--summary-only", action="store_true", help="Return customer counts; full details stay in the local report")
     parser.add_argument("--date", default="today", help="today, M.D, YYYY-M-D, or YYYY.M.D")
     parser.add_argument("--commit", action="store_true", help="Create Base records and upload attachments")
+    parser.add_argument("--approve-review", help="Exact review token, only after user confirms that manifest")
     parser.add_argument("--offline", action="store_true", help="Preview with cached customer mappings and no Lark calls")
     parser.add_argument("--ledger", help="Override local SQLite ledger path")
     parser.add_argument("--log-dir", help="Override run log directory")

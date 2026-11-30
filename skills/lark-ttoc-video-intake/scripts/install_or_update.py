@@ -39,9 +39,10 @@ REQUIRED_FILES = (
     "scripts/run.cmd",
     "scripts/run_task.py",
     "scripts/prepare_runtime.ps1",
+    "scripts/review_rules.py",
 )
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
-PLATFORMS = ("codex", "antigravity", "antigravity-cli", "claude-code")
+PLATFORMS = ("codex", "antigravity", "antigravity-cli", "claude-code", "workbuddy", "custom")
 
 
 class InstallError(RuntimeError):
@@ -56,6 +57,8 @@ class InstallError(RuntimeError):
 
 
 def default_destination(platform: str) -> Path:
+    if platform in ("workbuddy", "custom"):
+        raise InstallError("destination_required", "请先确认该 Agent 的本地技能目录并提供 --destination；不猜路径。WorkBuddy 也可使用上传技能入口。")
     if platform == "codex":
         modern = Path.home() / ".agents" / "skills" / SKILL_NAME
         legacy = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "skills" / SKILL_NAME
@@ -105,8 +108,11 @@ def release_digest(root: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_skill(root: Path) -> dict[str, str]:
-    missing = [relative for relative in REQUIRED_FILES if not (root / relative).is_file()]
+def validate_skill(root: Path, complete: bool = True) -> dict[str, str]:
+    # Older releases cannot contain newly introduced helpers. Still read their
+    # version/digest so updates retain downgrade and same-version protections.
+    required = REQUIRED_FILES if complete else ("SKILL.md", "VERSION")
+    missing = [relative for relative in required if not (root / relative).is_file()]
     if missing:
         raise InstallError("invalid_release", "发布包缺少必要文件。", {"missing": missing})
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
@@ -223,7 +229,7 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
     installed_info: dict[str, str] | None = None
     if destination.exists():
         try:
-            installed_info = validate_skill(destination)
+            installed_info = validate_skill(destination, complete=False)
         except (InstallError, OSError, UnicodeError):
             installed_info = None
         if installed_info and version_tuple(source_info["version"]) < version_tuple(installed_info["version"]):

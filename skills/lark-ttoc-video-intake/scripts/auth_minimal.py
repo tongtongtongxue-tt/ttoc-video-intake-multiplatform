@@ -70,11 +70,16 @@ def main():
             emit({"ok": False, "status": "authorization_check_failed",
                   "message": "身份检查失败或响应不完整，未发起扫码、未增加权限。请检查网络、CLI版本和应用配置；不要重置Secret。"})
             return 2
-        user = state.get("identities", {}).get("user", {})
+        identities = state.get("identities")
+        user = identities.get("user") if isinstance(identities, dict) else None
+        if not isinstance(user, dict):
+            emit({"ok": False, "status": "authorization_check_failed",
+                  "message": "用户身份响应格式异常，未发起授权。请核查CLI版本和profile。"})
+            return 2
         granted = user.get("scope", [])
         if isinstance(granted, str):
             granted = granted.replace(",", " ").split()
-        if not isinstance(granted, list):
+        if not isinstance(granted, list) or any(not isinstance(s, str) for s in granted):
             emit({"ok": False, "status": "authorization_check_failed",
                   "message": "无法识别权限列表，未发起授权。请核查CLI响应格式。"})
             return 2

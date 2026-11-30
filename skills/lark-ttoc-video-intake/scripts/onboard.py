@@ -39,31 +39,26 @@ def present_authorization(cli, payload):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True)
+    parser.add_argument("--reauthorize", action="store_true",
+                        help="Only for confirmed first login or invalid authorization; asks for consent.")
     args = parser.parse_args()
     if not sys.stdin.isatty():
         print("尚未完成授权。Agent 请运行 auth_minimal.py --start，先展示链接，再运行 --qrcode 并展示图片，结束本轮等待用户确认。", flush=True)
         return 2
     cli = batch.LarkCLI(args.cli)
-    print("正在检查本机飞书登录状态（不会重置凭证）……", flush=True)
-    status = subprocess.run([cli.executable, "auth", "status", "--json", "--verify"],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            env=cli.environment, timeout=30)
-    state = batch.json_from_output(status.stdout) or {}
-    if status.returncode != 0 or state.get("verified") is not True or state.get("identity") != "user":
-        print("当前尚未验证用户登录。已有应用凭证只需授权，不要重置 Secret。", flush=True)
-        answer = input("这台电脑是否尚未配置应用凭证？输入 new 打开官方配置向导，回车保留已有配置：").strip()
-        if answer == "new":
-            result = subprocess.run([cli.executable, "config", "init"], env=cli.environment)
-            if result.returncode:
-                print("应用配置未完成，尚未进入用户授权。", flush=True)
-                return result.returncode
+    extra = []
+    if args.reauthorize:
+        if input("仅限首次登录或已确认授权失效；网络/表权限问题不要重登。确认输入 authorize：").strip() != "authorize":
+            return 2
+        extra = ["--reauthorize"]
     script = Path(__file__).with_name("auth_minimal.py")
     print("正在检查必要权限并获取授权入口……", flush=True)
-    completed = subprocess.run([sys.executable, "-X", "utf8", str(script), "--cli", cli.executable, "--start"],
+    completed = subprocess.run([sys.executable, "-X", "utf8", str(script), "--cli", cli.executable, "--start", *extra],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=100)
     payload = batch.json_from_output(completed.stdout)
     if completed.returncode or not payload or payload.get("ok") is False:
         print(completed.stdout or "无法取得授权入口；请检查 CLI 和应用配置。尚未完成授权。", flush=True)
+        print("若确认首次登录或授权失效，可重新运行本向导并加 --reauthorize；其他错误先诊断。应用确实未配置时由 Agent 引导官方配置向导。", flush=True)
         return 2
     if payload.get("status") == "already_authorized":
         print("登录有效，无需再次扫码。当前用户：" + str(payload.get("user_name") or "姓名未返回，请在自检中核对"), flush=True)

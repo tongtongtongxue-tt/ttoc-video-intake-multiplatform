@@ -243,15 +243,15 @@ class LayoutTests(unittest.TestCase):
 
     def test_first_install_user_flow_completes_after_confirmation(self):
         payload = {'status':'waiting_for_authorization','verification_url':'https://example.invalid/consent','device_code':'test-only'}
-        responses = [subprocess.CompletedProcess([],0,'{}',''),
-                     subprocess.CompletedProcess([],0,json.dumps(payload),''),
+        responses = [subprocess.CompletedProcess([],0,json.dumps(payload),''),
                      subprocess.CompletedProcess([],0,'{"ok":true}',''),
                      subprocess.CompletedProcess([],0,'','')]
-        with patch.object(sys,'argv',['onboard','--cli','test-cli']), patch.object(sys.stdin,'isatty',return_value=True), patch.object(batch,'LarkCLI',return_value=self.mocks()), patch.object(onboard.subprocess,'run',side_effect=responses) as run, patch('builtins.input',side_effect=['','done']), patch.object(onboard,'present_authorization') as show, redirect_stdout(io.StringIO()):
+        with patch.object(sys,'argv',['onboard','--cli','test-cli','--reauthorize']), patch.object(sys.stdin,'isatty',return_value=True), patch.object(batch,'LarkCLI',return_value=self.mocks()), patch.object(onboard.subprocess,'run',side_effect=responses) as run, patch('builtins.input',side_effect=['authorize','done']), patch.object(onboard,'present_authorization') as show, redirect_stdout(io.StringIO()):
             self.assertEqual(onboard.main(),0)
             show.assert_called_once()
-            self.assertIn('--complete',run.call_args_list[2].args[0])
-            self.assertTrue(any('self_check.py' in str(value) for value in run.call_args_list[3].args[0]))
+            self.assertIn('--reauthorize',run.call_args_list[0].args[0])
+            self.assertIn('--complete',run.call_args_list[1].args[0])
+            self.assertTrue(any('self_check.py' in str(value) for value in run.call_args_list[2].args[0]))
 
     def test_install_update_backups_private_data_unchanged(self):
         dest = self.root / 'agent/skills/lark-ttoc-video-intake'
