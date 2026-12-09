@@ -15,8 +15,8 @@ $pythonExe = Join-Path $pythonDir 'python.exe'
 $larkExe = Join-Path $toolsDir 'lark-cli.exe'
 $pythonUrl = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip'
 $pythonHash = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3'
-$larkUrl = 'https://github.com/larksuite/cli/releases/download/v1.0.96/lark-cli-1.0.96-windows-amd64.zip'
-$larkHash = 'efd31a894c8b427d209727cb9e140a8b62c7955f404a6e7004e623fc687d42fa'
+$larkUrl = 'https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-windows-amd64.zip'
+$larkHash = '93118ca1992b4e5f1a40c14301f6fbde703d5e9160a9113099e409b4bd1c1d8d'
 
 if (-not (Test-Path -LiteralPath (Join-Path $skill 'SKILL.md') -PathType Leaf)) { throw 'Incomplete release. Extract the whole ZIP first.' }
 if (($Root -and -not $Layout) -or ($Layout -and -not $Root)) { throw 'Provide both -Root and -Layout, or omit both to configure later in your agent.' }

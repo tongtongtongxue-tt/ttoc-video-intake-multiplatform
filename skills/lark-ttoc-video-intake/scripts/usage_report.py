@@ -55,6 +55,8 @@ def date_range(start: date, end: date) -> Iterable[date]:
 
 def read_reports(log_dir: Path, start: date, end: date) -> list[dict[str, Any]]:
     reports: dict[str, dict[str, Any]] = {}
+    start_iso = start.isoformat()
+    end_iso = end.isoformat()
     for current in date_range(start, end):
         day_dir = log_dir / current.isoformat()
         if not day_dir.is_dir():
@@ -69,14 +71,34 @@ def read_reports(log_dir: Path, start: date, end: date) -> list[dict[str, Any]]:
             if payload.get("date") != current.isoformat():
                 continue
             reports[str(payload["run_id"])] = payload
+    ranges_dir = log_dir / "ranges"
+    if ranges_dir.is_dir():
+        for path in sorted(ranges_dir.glob("*.json")):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(payload, dict) or not payload.get("run_id"):
+                continue
+            dates = payload.get("dates")
+            if not isinstance(dates, list) or not any(start_iso <= str(d) <= end_iso for d in dates):
+                continue
+            reports[str(payload["run_id"])] = payload
     return sorted(reports.values(), key=lambda item: (str(item.get("date")), str(item.get("started_at"))))
 
 
-def uploaded_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+def uploaded_rows(report: dict[str, Any], start_iso: str | None = None, end_iso: str | None = None) -> list[dict[str, Any]]:
     files = report.get("files")
     if not isinstance(files, list):
         return []
-    return [item for item in files if isinstance(item, dict) and item.get("result") == "uploaded_now"]
+    rows = [item for item in files if isinstance(item, dict) and item.get("result") == "uploaded_now"]
+    if start_iso and end_iso and report.get("dates"):
+        rows = [
+            item
+            for item in rows
+            if start_iso <= str(item.get("folder_date") or "") <= end_iso
+        ]
+    return rows
 
 
 def customer_key(row: dict[str, Any]) -> str:
@@ -94,7 +116,13 @@ def round_or_zero(value: float, digits: int = 3) -> float:
 
 def build_report(reports: list[dict[str, Any]], start: date, end: date, log_dir: Path) -> dict[str, Any]:
     days = (end - start).days + 1
-    effective = [(report, uploaded_rows(report)) for report in reports if uploaded_rows(report)]
+    start_iso = start.isoformat()
+    end_iso = end.isoformat()
+    effective = [
+        (report, rows)
+        for report in reports
+        if (rows := uploaded_rows(report, start_iso, end_iso))
+    ]
     all_uploaded = [row for _, rows in effective for row in rows]
     total_videos = len(all_uploaded)
     total_bytes = sum(int(row.get("size_bytes") or 0) for row in all_uploaded)
@@ -105,13 +133,19 @@ def build_report(reports: list[dict[str, Any]], start: date, end: date, log_dir:
 
     daily: list[dict[str, Any]] = []
     for current in date_range(start, end):
-        current_effective = [
-            (report, rows) for report, rows in effective if report.get("date") == current.isoformat()
-        ]
+        day_iso = current.isoformat()
+        current_effective: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        for report, batch_rows in effective:
+            if report.get("dates"):
+                matched = [row for row in batch_rows if str(row.get("folder_date") or "") == day_iso]
+                if matched:
+                    current_effective.append((report, matched))
+            elif report.get("date") == day_iso:
+                current_effective.append((report, batch_rows))
         rows = [row for _, batch_rows in current_effective for row in batch_rows]
         daily.append(
             {
-                "date": current.isoformat(),
+                "date": day_iso,
                 "upload_batches": len(current_effective),
                 "customers": len({customer_key(row) for row in rows}),
                 "videos": len(rows),

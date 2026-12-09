@@ -1,4 +1,4 @@
-# v1.6.8 审查规则与跨 Agent 部署
+# v1.7.0 审查规则、多日批次与跨 Agent 部署
 
 ## 客户名称
 
@@ -21,7 +21,7 @@
 ```
 数值为正整数，字节阈值单位 bytes，null 表示不启用该提醒。默认数量按本次所选日期/客户范围的待处理文件累计，不是每客户 30 条；已上传项不计入。多日逐批执行不能理解为全团队单日上限。
 超过阈值只要求人工确认，不认定素材；小于 10 条不报错。用户确认后可修改阈值，Agent 不得为绕过审查擅自调大或关闭。
-`review.token` 绑定日期、根目录、目标 Base/字段、完整文件清单、指纹、大小、mtime 和客户记录。预览/拦截结果会返回 token 和本机报告路径。
+`review.token` 绑定日期（或 `--from..--to` 范围）、根目录、目标 Base/字段、`align_folder_date` 开关、完整文件清单、指纹、大小、mtime 和客户记录。预览/拦截结果会返回 token 和本机报告路径。
 用户确认后追加 `--approve-review <原样token>`。变化则返回 review_changed，必须重新确认；这是工作流确认绑定，不是安全凭证或外部授权机制。不得自动批准。
 正常批次不强制额外确认；有审查上下文则上传时携带预览 token。上传过程中不扩大文件清单，逐文件仍验证稳定性。包含“素材”的路径继续硬排除。不会调用视觉模型审片，不保证识别所有误放原片。
 
@@ -32,7 +32,7 @@
 
 需要：本地执行型 Agent、Python 3.10+（Windows x64 可准备独立运行时）、原生飞书 CLI、网络、本地文件读取权限、飞书用户授权及表编辑权限。当前路线不要求 Node.js/npm、Git 或 FFmpeg。ZIP 下载不需要 Git。Windows 运行时按已固定版本和哈希从官方源下载，遵守企业脚本策略；不承诺无需用户确认。
 
-Codex/Antigravity/Claude Code 沿用既有安装器。新增 WorkBuddy/custom 安装标签必须提供经当前产品确认的 `--destination <完整技能目录/lark-ttoc-video-intake>`，不猜路径；可先 --dry-run。它只是目标目录适配，不代表产品实机验收通过。
+Codex/Antigravity/Claude Code 沿用既有安装器，且支持 `install_or_update.py --all-installed [--workspace <项目目录>]`（或 `install.ps1 -SyncInstalled`）一键同步更新本机所有已装平台与项目级副本，避免多 Agent 版本漂移。WorkBuddy/DeepSeek/Harness/custom 安装标签均要求显式提供经当前产品确认的 `--destination <完整技能目录/lark-ttoc-video-intake>`，不猜路径；可先 --dry-run。它只是目标目录适配，不代表产品实机验收通过。
 WorkBuddy 官方支持“技能 → 添加技能 → 上传技能”；优先导入 skill-folder.zip。官方说明的聊天安装仅覆盖技能市场，不保证扔任意 GitHub 链接可自动安装。导入成功仍要检查运行环境、授权、路径并预览样本。
 来源：https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Skills-Market
 豆包及其他 Agent 暂为待验证：先确认本地文件、脚本执行、网络、技能导入能力；网页聊天能力不等于可读取本机盘符。不能用未验证目录自动安装。

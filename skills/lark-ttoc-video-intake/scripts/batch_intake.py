@@ -17,12 +17,10 @@ import time
 import uuid
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
-from zoneinfo import ZoneInfo
-from datetime import timedelta
-from zoneinfo import ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import local_intake as intake
@@ -46,6 +44,8 @@ if hasattr(sys.stderr, "reconfigure"):
 
 
 CONFIG_VERSION = 1
+MAX_DATE_RANGE_DAYS = 31
+DEFAULT_COMPLETED_AT_FIELD_ID = "fldwKWYTeV"
 UNSAFE_CMD_NAME = re.compile(r"[&|<>^%!]")
 
 
@@ -121,11 +121,16 @@ def single_run_lock(path: Path, args: argparse.Namespace) -> Iterator[None]:
                 details,
             ) from error
 
+        lock_date = (
+            f"{args.date_from}..{args.date_to}"
+            if getattr(args, "date_from", None) or getattr(args, "date_to", None)
+            else (args.date or "today")
+        )
         metadata = {
             "pid": os.getpid(),
             "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "mode": "upload" if args.commit else "preview",
-            "date": args.date,
+            "date": lock_date,
         }
         encoded = (json.dumps(metadata, ensure_ascii=False) + "\n").encode("utf-8")
         handle.seek(1)
@@ -168,6 +173,7 @@ def default_config() -> dict[str, Any]:
         "log_dir": None,
         "lark_cli": None,
         "auto_cache_customers": True,
+        "align_folder_date": False,
         "review_policy": {"max_new_files": 30, "max_file_bytes": None, "max_batch_bytes": None},
         "name_review_groups": [],
         "base": {
@@ -180,6 +186,7 @@ def default_config() -> dict[str, Any]:
                 "customer_link": "fldxjbcxXu",
                 "attachment": "fldCPd7OpG",
                 "customer_lookup": "fldKUXxWp9",
+                "completed_at": DEFAULT_COMPLETED_AT_FIELD_ID,
                 "contract": "fldcPu0Opk",
                 "customer_name": "fldFhnsI6Z",
             },
@@ -231,9 +238,21 @@ def json_from_output(value: str) -> dict[str, Any] | None:
         return None
     try:
         parsed = json.loads(value)
+        return parsed if isinstance(parsed, dict) else None
     except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+        pass
+    # Multipart uploads may emit plain-text progress lines before the final JSON payload.
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(value):
+        if char != "{":
+            continue
+        try:
+            parsed, end = decoder.raw_decode(value, index)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and not value[end:].strip():
+            return parsed
+    return None
 
 
 def safe_lark_error(payload: dict[str, Any] | None, fallback: str) -> dict[str, Any]:
@@ -242,7 +261,7 @@ def safe_lark_error(payload: dict[str, Any] | None, fallback: str) -> dict[str, 
     error = payload.get("error")
     if not isinstance(error, dict):
         return {"message": str(payload.get("message") or fallback)[-800:]}
-    allowed = ("type", "subtype", "code", "message", "hint", "missing_scopes")
+    allowed = ("type", "subtype", "code", "message", "hint", "missing_scopes", "log_id")
     return {key: error[key] for key in allowed if key in error}
 
 
@@ -412,7 +431,17 @@ def validate_fields(
         raise WorkflowError("schema_changed", "Koala Global 关键字段已变化。", {"fields": problems})
 
 
-def preflight(cli: LarkCLI, config: dict[str, Any]) -> dict[str, Any]:
+def completed_at_field_id(config: dict[str, Any]) -> str:
+    fields = (config.get("base") or {}).get("fields") or {}
+    return str(fields.get("completed_at") or DEFAULT_COMPLETED_AT_FIELD_ID)
+
+
+def completed_at_cell_value(folder_date: str) -> str:
+    parsed = date.fromisoformat(folder_date)
+    return f"{parsed.isoformat()} 00:00"
+
+
+def preflight(cli: LarkCLI, config: dict[str, Any], require_completed_at: bool = False) -> dict[str, Any]:
     base = config["base"]
     fields = base["fields"]
     auth = cli.run(["auth", "status", "--json", "--verify"])
@@ -456,15 +485,15 @@ def preflight(cli: LarkCLI, config: dict[str, Any]) -> dict[str, Any]:
             ]
         )
     )
-    validate_fields(
-        video_fields,
-        {
-            fields["video_number"]: ("视频编号", "auto_number"),
-            fields["customer_link"]: ("关联客户", "link"),
-            fields["attachment"]: ("视频原件（一条视频一个）", "attachment"),
-            fields["customer_lookup"]: ("客户姓名", "lookup"),
-        },
-    )
+    expected_video_fields: dict[str, tuple[str, str]] = {
+        fields["video_number"]: ("视频编号", "auto_number"),
+        fields["customer_link"]: ("关联客户", "link"),
+        fields["attachment"]: ("视频原件（一条视频一个）", "attachment"),
+        fields["customer_lookup"]: ("客户姓名", "lookup"),
+    }
+    if require_completed_at:
+        expected_video_fields[completed_at_field_id(config)] = ("成片完成时间", "datetime")
+    validate_fields(video_fields, expected_video_fields)
     validate_fields(
         customer_fields,
         {
@@ -742,6 +771,42 @@ def target_date(value: str, timezone_name: str) -> tuple[str, str]:
     return parsed.date().isoformat(), value
 
 
+def resolve_date_selection(
+    args: argparse.Namespace, timezone_name: str
+) -> tuple[list[tuple[str, str]], str, str, bool]:
+    date_from = getattr(args, "date_from", None)
+    date_to = getattr(args, "date_to", None)
+    if date_from or date_to:
+        if args.date is not None:
+            raise WorkflowError("conflicting_date_options", "不能同时使用 --date 与 --from/--to。")
+        if not (date_from and date_to):
+            raise WorkflowError("incomplete_date_range", "多日批次必须同时提供 --from 和 --to。")
+        start_iso, start_hint = target_date(date_from, timezone_name)
+        end_iso, end_hint = target_date(date_to, timezone_name)
+        start_d = date.fromisoformat(start_iso)
+        end_d = date.fromisoformat(end_iso)
+        if start_d > end_d:
+            raise WorkflowError("invalid_date_range", "开始日期不能晚于结束日期。", {"from": start_iso, "to": end_iso})
+        span = (end_d - start_d).days + 1
+        if span > MAX_DATE_RANGE_DAYS:
+            raise WorkflowError(
+                "date_range_too_large",
+                f"单次日期范围不能超过 {MAX_DATE_RANGE_DAYS} 天。",
+                {"from": start_iso, "to": end_iso, "days": span, "limit": MAX_DATE_RANGE_DAYS},
+            )
+        if start_d == end_d:
+            return [(start_iso, start_hint)], start_iso, start_hint, False
+        entries = []
+        current = start_d
+        while current <= end_d:
+            iso = current.isoformat()
+            entries.append((iso, iso))
+            current += timedelta(days=1)
+        return entries, f"{start_iso}..{end_iso}", f"{start_hint}..{end_hint}", True
+    iso_date, date_hint = target_date(args.date or "today", timezone_name)
+    return [(iso_date, date_hint)], iso_date, date_hint, False
+
+
 def discover_jobs(root: Path, date_hint: str, ready_marker: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     if not root.exists() or not root.is_dir():
         raise WorkflowError("root_not_found", "成片根目录不存在。", {"root": str(root)})
@@ -870,6 +935,7 @@ def fast_all_uploaded(
                         "contract_no": customer["contract_no"],
                         "customer_record_id": customer["record_id"],
                         "folder": str(job["folder"]),
+                        "folder_date": job.get("date"),
                         "file_name": path.name,
                         "path": str(path.resolve()),
                         "size_bytes": stat_result.st_size,
@@ -929,6 +995,7 @@ def scan_job(
             "contract_no": customer["contract_no"],
             "customer_record_id": customer["record_id"],
             "folder": str(job["folder"]),
+            "folder_date": job.get("date"),
             "file_name": item.get("name"),
             "path": item.get("path"),
             "size_bytes": item.get("size_bytes"),
@@ -1019,12 +1086,18 @@ def recursively_collect_ids(value: Any, key: str) -> list[str]:
     return found
 
 
-def create_record(cli: LarkCLI, config: dict[str, Any], customer_record_id: str) -> str:
+def create_record(
+    cli: LarkCLI,
+    config: dict[str, Any],
+    customer_record_id: str,
+    completed_at: str | None = None,
+) -> str:
     base = config["base"]
     fields = base["fields"]
-    body = json.dumps(
-        {fields["customer_link"]: [{"id": customer_record_id}]}, ensure_ascii=False, separators=(",", ":")
-    )
+    record_fields: dict[str, Any] = {fields["customer_link"]: [{"id": customer_record_id}]}
+    if completed_at:
+        record_fields[completed_at_field_id(config)] = completed_at
+    body = json.dumps(record_fields, ensure_ascii=False, separators=(",", ":"))
     payload = cli.run(
         [
             "base",
@@ -1064,6 +1137,63 @@ def verify_local_snapshot(row: dict[str, Any]) -> None:
             raise WorkflowError("file_changed", "成片在扫描后发生变化；未继续处理，请等待导出完成。")
     except OSError as error:
         raise WorkflowError("file_unavailable", "成片在扫描后不可读取。") from error
+
+
+TRANSIENT_ATTACHMENT_NOT_FOUND_CODE = 800030302
+ATTACHMENT_RETRY_DELAYS_SECONDS = (2.0, 4.0)
+
+
+def is_transient_attachment_not_found(error: WorkflowError) -> bool:
+    if error.code != "lark_cli_failed":
+        return False
+    lark_error = error.details.get("lark_error")
+    if not isinstance(lark_error, dict):
+        return False
+    code = lark_error.get("code")
+    return code == TRANSIENT_ATTACHMENT_NOT_FOUND_CODE or str(code) == str(TRANSIENT_ATTACHMENT_NOT_FOUND_CODE)
+
+
+def upload_attachment_with_guarded_retry(
+    cli: LarkCLI,
+    config: dict[str, Any],
+    row: dict[str, Any],
+    retry_delays: tuple[float, ...] = ATTACHMENT_RETRY_DELAYS_SECONDS,
+) -> str | None:
+    """Upload one attachment; on transient 800030302 not_found, re-verify before retrying.
+
+    Never recreates a record and never blindly re-uploads without first checking
+    that the target record exists, matches the customer, and still has no attachment.
+    Returns a verified video_number if a pre-retry check proves the attachment landed.
+    """
+
+    try:
+        upload_attachment(cli, config, row)
+        return None
+    except WorkflowError as first_error:
+        if not is_transient_attachment_not_found(first_error):
+            raise
+        last_error: WorkflowError = first_error
+        for delay in retry_delays:
+            if delay > 0:
+                time.sleep(delay)
+            try:
+                recovered = verify_uploaded(cli, config, row, allow_empty=True)
+            except WorkflowError as verify_error:
+                if is_transient_attachment_not_found(verify_error):
+                    last_error = verify_error
+                    continue
+                raise
+            if recovered:
+                return recovered
+            cli.automatic_retries += 1
+            try:
+                upload_attachment(cli, config, row)
+                return None
+            except WorkflowError as retry_error:
+                if not is_transient_attachment_not_found(retry_error):
+                    raise
+                last_error = retry_error
+        raise last_error
 
 
 def upload_attachment(cli: LarkCLI, config: dict[str, Any], row: dict[str, Any]) -> None:
@@ -1119,33 +1249,38 @@ def linked_record_ids(value: Any) -> set[str]:
     return {str(item.get("id")) for item in value if isinstance(item, dict) and item.get("id")}
 
 
-def verify_uploaded(cli: LarkCLI, config: dict[str, Any], row: dict[str, Any], allow_empty: bool = False) -> str | None:
+def verify_uploaded(
+    cli: LarkCLI,
+    config: dict[str, Any],
+    row: dict[str, Any],
+    allow_empty: bool = False,
+    expected_completed_date: str | None = None,
+) -> str | None:
     base = config["base"]
     fields = base["fields"]
-    payload = cli.run(
-        [
-            "base",
-            "+record-get",
-            "--base-token",
-            base["base_token"],
-            "--table-id",
-            base["video_table_id"],
-            "--record-id",
-            row["record_id"],
-            "--field-id",
-            fields["video_number"],
-            "--field-id",
-            fields["customer_link"],
-            "--field-id",
-            fields["customer_lookup"],
-            "--field-id",
-            fields["attachment"],
-            "--format",
-            "json",
-            "--as",
-            "user",
-        ]
-    )
+    argv = [
+        "base",
+        "+record-get",
+        "--base-token",
+        base["base_token"],
+        "--table-id",
+        base["video_table_id"],
+        "--record-id",
+        row["record_id"],
+        "--field-id",
+        fields["video_number"],
+        "--field-id",
+        fields["customer_link"],
+        "--field-id",
+        fields["customer_lookup"],
+        "--field-id",
+        fields["attachment"],
+    ]
+    completed_fid = completed_at_field_id(config)
+    if expected_completed_date:
+        argv.extend(["--field-id", completed_fid])
+    argv.extend(["--format", "json", "--as", "user"])
+    payload = cli.run(argv)
     records = matrix_records(payload)
     if len(records) != 1:
         raise WorkflowError("upload_verification_failed", "附件回查没有返回唯一记录。")
@@ -1153,6 +1288,14 @@ def verify_uploaded(cli: LarkCLI, config: dict[str, Any], row: dict[str, Any], a
     links = linked_record_ids(cells.get(fields["customer_link"]))
     if links != {row["customer_record_id"]}:
         raise WorkflowError("upload_verification_failed", "关联客户与本批次客户不一致。")
+    if expected_completed_date:
+        actual_completed = cell_text(cells.get(completed_fid))
+        if not actual_completed.startswith(expected_completed_date):
+            raise WorkflowError(
+                "upload_verification_failed",
+                "成片完成时间回查与预期文件夹日期不一致。",
+                {"expected_date": expected_completed_date, "actual": actual_completed},
+            )
     attachments = normalize_attachment_cell(cells.get(fields["attachment"]))
     if allow_empty and not attachments:
         return None
@@ -1206,7 +1349,7 @@ def append_csv(log_dir: Path, report: dict[str, Any]) -> Path:
                     "run_id": report["run_id"],
                     "started_at": report["started_at"],
                     "mode": report["mode"],
-                    "date": report["date"],
+                    "date": item.get("folder_date") or report["date"],
                     **item,
                 }
             )
@@ -1324,7 +1467,7 @@ def append_video_metrics_csv(log_dir: Path, report: dict[str, Any]) -> Path:
                 {
                     "run_id": report.get("run_id"),
                     "started_at": report.get("started_at"),
-                    "date": report.get("date"),
+                    "date": item.get("folder_date") or report.get("date"),
                     "mode": report.get("mode"),
                     **item,
                 }
@@ -1335,7 +1478,7 @@ def append_video_metrics_csv(log_dir: Path, report: dict[str, Any]) -> Path:
 def write_report(config: dict[str, Any], report: dict[str, Any], override: str | None) -> str:
     log_dir_value = override or config.get("log_dir")
     log_dir = Path(log_dir_value).expanduser().resolve() if log_dir_value else default_log_dir()
-    day_dir = log_dir / report["date"]
+    day_dir = log_dir / "ranges" if report.get("dates") else log_dir / report["date"]
     report_path = day_dir / f"{report['run_id']}.json"
     report["report_path"] = str(report_path)
     report["csv_path"] = str(log_dir / "daily-summary.csv")
@@ -1377,13 +1520,14 @@ def update_counts(report: dict[str, Any]) -> None:
 
 
 def compact_result(report: dict[str, Any]) -> dict[str, Any]:
-    return {
+    result = {
         "ok": report.get("ok"),
         "status": report.get("status"),
         "message": report.get("message"),
         "run_id": report.get("run_id"),
         "mode": report.get("mode"),
         "date": report.get("date"),
+        "align_folder_date": bool(report.get("align_folder_date")),
         "root": report.get("root"),
         "identity": report.get("identity"),
         "summary": report.get("summary"),
@@ -1393,6 +1537,7 @@ def compact_result(report: dict[str, Any]) -> dict[str, Any]:
         "review": report.get("review"),
         "files": [
             {
+                "date": item.get("folder_date") or report.get("date"),
                 "customer": item.get("customer_name") or item.get("customer_folder"),
                 "contract": item.get("contract_no"),
                 "file": item.get("file_name"),
@@ -1408,6 +1553,9 @@ def compact_result(report: dict[str, Any]) -> dict[str, Any]:
         ],
         "report_path": report.get("report_path"),
     }
+    if report.get("dates"):
+        result["dates"] = report["dates"]
+    return result
 
 
 def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1453,20 +1601,26 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
     if args.commit and args.offline:
         raise WorkflowError("offline_commit_forbidden", "离线模式禁止上传。")
     timezone_name = str(config.get("timezone") or "Asia/Shanghai")
-    iso_date, date_hint = target_date(args.date, timezone_name)
+    date_entries, report_date, date_hint, is_range = resolve_date_selection(args, timezone_name)
+    if args.folder and is_range:
+        raise WorkflowError("folder_with_date_range", "指定单个 --folder 时不能使用多日范围 --from/--to。")
+    align_folder_date = bool(getattr(args, "align_folder_date", False) or config.get("align_folder_date", False))
     local_now = datetime.now(intake_timezone(timezone_name))
     report: dict[str, Any] = {
         "ok": False,
         "run_id": f"{local_now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}",
         "mode": "upload" if args.commit else "preview",
-        "date": iso_date,
+        "date": report_date,
         "date_hint": date_hint,
+        "align_folder_date": align_folder_date,
         "started_at": local_now.isoformat(timespec="seconds"),
         "root": "",
         "identity": None,
         "issues": [],
         "files": [],
     }
+    if is_range:
+        report["dates"] = [item[0] for item in date_entries]
     phases: dict[str, Any] = {}
     local_metrics: dict[str, Any] = {"scan_calls": 0, "ledger_calls": 0, "fast_ledger_checks": 0}
     cli: LarkCLI | None = None
@@ -1481,10 +1635,36 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
         with measure_seconds(phases, "discovery"):
             try:
                 if args.folder:
+                    explicit_date, explicit_hint = date_entries[0]
+                    if align_folder_date and args.date is None and not getattr(args, "date_from", None):
+                        folder_parts = intake.date_parts(Path(args.folder).name)
+                        if not folder_parts:
+                            raise WorkflowError(
+                                "align_date_ambiguous",
+                                "使用 --folder 且启用 --align-folder-date 时，请明确提供 --date。",
+                                {"folder": args.folder},
+                            )
+                        yr, mo, dy = folder_parts
+                        explicit_date = date(yr or local_now.year, mo, dy).isoformat()
+                        explicit_hint = explicit_date
                     jobs, issues = folder_layout.explicit_folder(root, args.folder, args.customer)
+                    for job in jobs:
+                        job["date"] = explicit_date
+                        job["date_hint"] = explicit_hint
                 else:
-                    jobs, issues = folder_layout.discover(root, iso_date, ready_marker,
-                        args.layout or config.get("layout", folder_layout.DEFAULT_LAYOUT))
+                    jobs = []
+                    issues = []
+                    layout_value = args.layout or config.get("layout", folder_layout.DEFAULT_LAYOUT)
+                    for day_iso, day_hint in date_entries:
+                        day_jobs, day_issues = folder_layout.discover(root, day_iso, ready_marker, layout_value)
+                        for job in day_jobs:
+                            job["date"] = day_iso
+                            job["date_hint"] = day_hint
+                        if is_range:
+                            for issue in day_issues:
+                                issue["date"] = day_iso
+                        jobs.extend(day_jobs)
+                        issues.extend(day_issues)
                     if args.customer:
                         discovered_labels = sorted({job["customer_folder"] for job in jobs})
                         requested = configured_customer(config, args.customer)
@@ -1507,17 +1687,23 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                     for media in Path(job["folder"]).iterdir():
                         if media.suffix.lower() in intake.VIDEO_EXTENSIONS and folder_layout.is_link(media):
                             raise ValueError("视频文件为链接，请提供真实文件路径。")
+            except WorkflowError:
+                raise
             except (ValueError, OSError) as error:
                 raise WorkflowError("layout_invalid", str(error)) from error
         report["issues"].extend(issues)
         blocking_issues = [item for item in issues if item.get("type") == "ambiguous_date_folder"]
         if blocking_issues:
-            raise WorkflowError("ambiguous_date_folders", "存在多个匹配当天的日期目录。")
+            raise WorkflowError("ambiguous_date_folders", "存在多个匹配日期的目录。")
 
         if not jobs:
             report["identity"] = {"mode": "not_checked", "reason": "no_local_videos"}
             report["status"] = "no_local_videos"
-            report["message"] = "本地未发现当天待处理视频，未连接飞书。"
+            report["message"] = (
+                "本地未发现该日期范围内待处理视频，未连接飞书。"
+                if is_range
+                else "本地未发现当天待处理视频，未连接飞书。"
+            )
             raise LocalNoOp()
 
         local_metrics["fast_ledger_checks"] += 1
@@ -1532,7 +1718,11 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
         if not args.offline:
             cli = LarkCLI(config.get("lark_cli"))
             with measure_seconds(phases, "preflight"):
-                report["identity"] = preflight(cli, config)
+                report["identity"] = (
+                    preflight(cli, config, require_completed_at=True)
+                    if align_folder_date
+                    else preflight(cli, config)
+                )
         else:
             report["identity"] = {"mode": "offline"}
 
@@ -1558,7 +1748,7 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                         job,
                         customer,
                         config,
-                        date_hint,
+                        str(job.get("date_hint") or date_hint),
                         args.ledger,
                         args.stability_seconds,
                     )
@@ -1626,7 +1816,13 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                                 with measure_seconds(row, "ledger_seconds"):
                                     reserve(config, row, args.ledger)
                                 with measure_seconds(row, "record_create_seconds"):
-                                    row["record_id"] = create_record(cli, config, row["customer_record_id"])
+                                    if align_folder_date:
+                                        row["completed_at"] = completed_at_cell_value(str(row["folder_date"]))
+                                        row["record_id"] = create_record(
+                                            cli, config, row["customer_record_id"], completed_at=row["completed_at"]
+                                        )
+                                    else:
+                                        row["record_id"] = create_record(cli, config, row["customer_record_id"])
                                 local_metrics["ledger_calls"] += 1
                                 row["local_ledger_calls"] += 1
                                 with measure_seconds(row, "ledger_seconds"):
@@ -1645,10 +1841,21 @@ def execute_unlocked(args: argparse.Namespace, config_path: Path) -> tuple[dict[
                             else:
                                 row["attachment_bytes_attempted"] = int(row.get("size_bytes") or 0)
                                 with measure_seconds(row, "attachment_upload_seconds"):
-                                    upload_attachment(cli, config, row)
+                                    pre_verified = upload_attachment_with_guarded_retry(cli, config, row)
                                 row["attachment_bytes_uploaded"] = int(row.get("size_bytes") or 0)
-                                with measure_seconds(row, "verification_seconds"):
-                                    row["video_number"] = verify_uploaded(cli, config, row)
+                                if pre_verified:
+                                    row["video_number"] = pre_verified
+                                else:
+                                    with measure_seconds(row, "verification_seconds"):
+                                        if align_folder_date and row["state"] == "new":
+                                            row["video_number"] = verify_uploaded(
+                                                cli,
+                                                config,
+                                                row,
+                                                expected_completed_date=str(row["folder_date"]),
+                                            )
+                                        else:
+                                            row["video_number"] = verify_uploaded(cli, config, row)
                             local_metrics["ledger_calls"] += 1
                             row["local_ledger_calls"] += 1
                             with measure_seconds(row, "ledger_seconds"):
@@ -1723,7 +1930,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--folder", help="Exact video folder under the configured root; requires --customer")
     parser.add_argument("--customer", help="Exact folder label, cached alias or contract; never fuzzy matching")
     parser.add_argument("--summary-only", action="store_true", help="Return customer counts; full details stay in the local report")
-    parser.add_argument("--date", default="today", help="today, M.D, YYYY-M-D, or YYYY.M.D")
+    parser.add_argument("--date", default=None, help="today, M.D, YYYY-M-D, or YYYY.M.D (defaults to today when --from/--to omitted)")
+    parser.add_argument("--from", dest="date_from", help="Range start date (requires --to; max 31 days)")
+    parser.add_argument("--to", dest="date_to", help="Range end date (requires --from; max 31 days)")
+    parser.add_argument(
+        "--align-folder-date",
+        action="store_true",
+        help="Write the matched folder date into 成片完成时间 on record creation (opt-in)",
+    )
     parser.add_argument("--commit", action="store_true", help="Create Base records and upload attachments")
     parser.add_argument("--approve-review", help="Exact review token, only after user confirms that manifest")
     parser.add_argument("--offline", action="store_true", help="Preview with cached customer mappings and no Lark calls")
@@ -1740,10 +1954,17 @@ def main() -> None:
         _, result = execute(args)
         if args.summary_only and "files" in result:
             grouped = {}
+            by_date = {}
             for row in result["files"]:
                 counts = grouped.setdefault(row["customer"], {})
                 counts[row["result"]] = counts.get(row["result"], 0) + 1
+                if result.get("dates"):
+                    day_group = by_date.setdefault(row.get("date") or result.get("date"), {})
+                    day_counts = day_group.setdefault(row["customer"], {})
+                    day_counts[row["result"]] = day_counts.get(row["result"], 0) + 1
             result["by_customer"] = grouped
+            if result.get("dates"):
+                result["by_date"] = by_date
             result["attention"] = [row for row in result["files"] if row["result"] in ("failed", "planned", "record_created")]
             del result["files"]
         print(json.dumps(result, ensure_ascii=False, indent=2))

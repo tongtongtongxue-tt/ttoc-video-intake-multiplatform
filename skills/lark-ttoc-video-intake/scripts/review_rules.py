@@ -45,11 +45,11 @@ def review_batch(report, config):
         if limits["max_file_bytes"] and row["size_bytes"] > limits["max_file_bytes"]:
             warnings.append({"type": "unusual_file_size", "file": row["file_name"],
                              "customer": row.get("customer_name"), "bytes": row["size_bytes"]})
-    manifest = [{k: r.get(k) for k in ("path", "file_path", "folder", "file_name", "sha256",
+    manifest = [{k: r.get(k) for k in ("path", "file_path", "folder", "folder_date", "file_name", "sha256",
                 "size_bytes", "mtime_ns", "customer_record_id", "contract_no")} for r in rows]
     manifest.sort(key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False))
     binding = {"date": report["date"], "root": report["root"], "base": config["base"],
-               "policy": limits, "files": manifest}
+               "align_folder_date": bool(report.get("align_folder_date")), "policy": limits, "files": manifest}
     token = hashlib.sha256(json.dumps(binding, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return {"token": token, "warnings": warnings, "pending_count": len(pending),
             "pending_bytes": total, "required": bool(warnings)}

@@ -46,7 +46,7 @@ Agent 应在后台执行脚本，只报告客户名称、文件名、成功数�
 5. 更新成功后新建当前平台会话，使 Skill 列表重新加载。
 6. 说“检查飞书上传环境”。身份有效时不得重新授权。
 
-文件夹整合包更新：解压到临时目录，把新文件夹路径交给 Agent 按上述更新器流程处理，不直接混合覆盖旧文件。同机多个 Agent 各自更新技能代码，共用本机私有配置和账本。也可选择完整新包的 Setup.cmd 更新原平台；已有 Python/CLI 时管理员可运行 `install.ps1 -Platform codex|antigravity|claude-code`。更新后新建会话，并先预览。
+文件夹整合包更新：解压到临时目录，把新文件夹路径交给 Agent 按上述更新器流程处理，不直接混合覆盖旧文件。同机多个 Agent 可运行 `install_or_update.py --source <目录> --all-installed [--workspace <项目目录>]`（或 `install.ps1 -SyncInstalled`）一次同步所有已装副本，共用本机私有配置和账本。也可选择完整新包的 Setup.cmd 更新原平台；已有 Python/CLI 时管理员可运行 `install.ps1 -Platform codex|antigravity|claude-code`。更新后新建会话，并先预览。
 
 更新器只替换所选平台 Skill 目录中的代码。以下个人数据保持原位：
 

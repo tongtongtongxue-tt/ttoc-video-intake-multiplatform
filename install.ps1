@@ -7,6 +7,8 @@ param(
 
     [string]$ProjectRoot,
 
+    [switch]$SyncInstalled,
+
     [switch]$DryRun
 )
 
@@ -21,6 +23,28 @@ $python = if (Test-Path -LiteralPath $portable -PathType Leaf) { $portable } els
 
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "Installer not found: $installer"
+}
+
+if ($SyncInstalled) {
+    $arguments = @(
+        "-X", "utf8", $installer,
+        "--source", $skillSource,
+        "--all-installed"
+    )
+    if ($ProjectRoot) {
+        $resolvedProject = (Resolve-Path -LiteralPath $ProjectRoot -ErrorAction Stop).Path
+        $arguments += @("--workspace", $resolvedProject)
+    }
+    if ($DryRun) {
+        $arguments += "--dry-run"
+    }
+    & $python @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Sync installation failed."
+    }
+    Write-Host "All installed targets synced. Start a new agent session to load the Skill."
+    Write-Host "This command updates Skill files only. It does NOT complete Feishu authorization."
+    exit 0
 }
 
 if ($Scope -eq "project") {

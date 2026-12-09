@@ -1,6 +1,10 @@
-# TTOC 成片入库 v1.6.8
+# TTOC 成片入库 v1.7.0
 
-本版统一源码与本机技能内容，保留上传架构；新增保守同音字候选提示（不自动匹配）、异常批次确认及文件清单绑定。默认单批待处理超过 30 条提醒，文件大小阈值可选。统一首次向导授权检查，补齐异常响应保护；不保证永久免扫码。新增 WorkBuddy 导入说明及显式目标目录安装适配，尚未做该产品实机上传验收。
+本版保留单仓单源上传架构，新增四项稳定性与多平台能力：
+1. **瞬时分片报错门控重试**：兼容解析 `lark-cli` 大文件分片上传前导日志中的错误 JSON，仅对刚建行后偶发的 `800030302 (not_found)` 执行“退避 + 先回查原记录 + 确认无附件再重传”的受控重试，绝不重复建行或重复挂载。
+2. **多日区间与可选日期对齐**：`batch_intake` 新增 `--from` / `--to`（最多 31 天，共享一次预检、客户解析与统一 `review.token`，汇总报告支持 `usage_report.py`）；新增可选开关 `--align-folder-date`（默认关闭），在同一次建行请求中把文件夹日期写入「成片完成时间」（零异步开销）。
+3. **跨 Agent 统一同步**：`install_or_update.py` 新增 `--all-installed`（配合 `--workspace`）及 `install.ps1 -SyncInstalled`，一键同步本机所有已装 Agent（Codex / Antigravity 全局与工作区 / Claude Code）；新增 `deepseek` / `harness` 显式目标目录标签（不猜路径）。
+4. **内置运行时升级**：`prepare_runtime.ps1` 与 `setup.ps1` 内置官方校验的 `lark-cli v1.0.100`，并支持 `prepare_runtime.ps1 -UpgradeCli`。普通代码升级无需重新授权。
 
 详细规则和依赖见 [审查与部署](skills/lark-ttoc-video-intake/references/review-and-portability.md)。发布包由 build_release.py 本地生成，不自动推送 GitHub；历史 Release 不会自动更新。
 
@@ -65,6 +69,7 @@ v1.6.3 将整合包安装与聊天中的个人配置分离；保留先给链接�
 
 ```powershell
 .\install.ps1 -Platform all
+.\install.ps1 -SyncInstalled -ProjectRoot "D:\项目目录"
 .\install.ps1 -Platform codex -Scope project -ProjectRoot "D:\项目目录"
 .\setup.ps1 -Platform codex -DryRun
 ```

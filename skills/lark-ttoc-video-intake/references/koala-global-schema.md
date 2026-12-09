@@ -23,7 +23,7 @@
 | 关联客户 | `fldxjbcxXu` | `link` | 写客户表的 `record_id` 数组 |
 | 视频原件（一条视频一个） | `fldCPd7OpG` | `attachment` | 使用附件上传命令，每条记录一个文件 |
 | 客户姓名 | `fldKUXxWp9` | `lookup` | 回查展示，禁止写入 |
-| 成片完成时间 | `fldwKWYTeV` | `datetime` | 历史配置为默认创建时间；batch_intake 的 --date 仅筛选目录，不写此字段。用户指定完成日期时需单独核验和处理 |
+| 成片完成时间 | `fldwKWYTeV` | `datetime` | 可写日期时间字段，默认取记录创建时间；仅当用户显式开启 `--align-folder-date`（或个人配置 `align_folder_date: true`）时，在建行 JSON 中同步写入 `YYYY-MM-DD 00:00` 并在回查中核验 |
 
 「关联客户」指向 `TTOC客户管理表`，目标 Table ID 为 `tbll2kp7VV9XWnUh`。
 

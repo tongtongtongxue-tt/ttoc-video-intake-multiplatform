@@ -3,9 +3,9 @@ name: lark-ttoc-video-intake
 description: 上传本地成片到 Koala Global 视频发布记录；支持个人目录模板、客户/合同定位、本地防重、补传、安装配置与用量统计。不处理机器人聊天附件。
 ---
 
-# TTOC 成片入库 v1.6.8
+# TTOC 成片入库 v1.7.0
 
-统一源码与本机安装内容，保留现有上传架构；新增客户名称候选提示与异常批次审查。具体边界见 references/review-and-portability.md。不主动上传、发布或重新授权来验收更新。
+单仓单源统一多 Agent 技能内容，保留现有上传架构；新增 `800030302` 瞬时分片门控重试、多日区间（`--from`/`--to`）、可选文件夹日期写入「成片完成时间」（`--align-folder-date`）、多平台一键同步更新（`--all-installed`）及内置飞书 CLI `v1.0.100`。具体边界见 references/review-and-portability.md。不主动上传、发布或重新授权来验收更新。
 
 ## 文件夹安装与首次使用
 同一个完整 `lark-ttoc-video-intake` 文件夹可放入当前 Agent 的技能目录；不能只复制 SKILL.md。首次配置先读 references/installation-and-auth.md：检查环境，缺运行时由 Agent 使用包内 prepare_runtime.ps1 准备，再引导最小飞书授权、本人路径配置和预览。安装文件不等于已授权或已可上传；用户可以稍后提供路径。已有环境和配置直接复用，普通上传不重复安装。
@@ -24,6 +24,8 @@ Windows：从本 SKILL.md 的实际目录定位 scripts/run.cmd（绝对路径�
 |---|---|
 | 上传、入库、新视频 | batch_intake --date YYYY-MM-DD --commit --summary-only |
 | 检查/预览新视频 | 同上，去掉 --commit |
+| 多日区间检查或上传（最多 31 天） | batch_intake --from YYYY-MM-DD --to YYYY-MM-DD [--commit] --summary-only（共享一次预检与统一 review.token） |
+| 补传时把文件夹日期写入「成片完成时间」 | 追加 --align-folder-date（默认关闭，仅在用户明确要求对齐完成日期时启用） |
 | 指定客户和明确成片文件夹 | 增加 --customer "<客户名/合同/代号>" --folder "<完整绝对目录>"；须位于本人配置根目录内 |
 | 指定客户，不指定路径 | 增加 --customer "<客户目录名/已缓存客户标识>"；找不到就询问完整路径，不扩大扫描范围 |
 | 继续/补传 | 沿用上一失败批次日期，成功项跳过；不得误换成今天 |
@@ -73,7 +75,7 @@ v1.6.7：默认 auth_minimal --start 检查失败时停止，不把网络异常�
 ## 不变的安全与恢复规则
 - 用户明确要求上传才加 --commit；检查只读。每个视频一条记录，关联字段写真实客户 record_id。
 - 完成整批预检才开始写入；客户不唯一、日期歧义、planned、文件不稳定或字段变化均停止。
-- 已上传跳过；record_created 复用原记录。网络失败停止后续文件，不循环重建。
+- 已上传跳过；record_created 复用原记录。建行后若附件上传偶发 `800030302 (not_found)`，脚本自动退避并先回查原记录（确认客户一致且附件为空）再有限重试，绝不重复建行；其他错误立即停止后续文件。
 - 回查不确定时先核实已有记录，禁止盲目重传附件。异常修复用 advanced-workflow.md。
 - 返回 already_running 时不要绕过锁，不启动第二任务。
 - 不删除本地视频、云端记录、账本或客户数据。安装/更新不复制私有运行数据。

@@ -42,7 +42,8 @@ REQUIRED_FILES = (
     "scripts/review_rules.py",
 )
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
-PLATFORMS = ("codex", "antigravity", "antigravity-cli", "claude-code", "workbuddy", "custom")
+PLATFORMS = ("codex", "antigravity", "antigravity-cli", "claude-code", "workbuddy", "deepseek", "harness", "custom")
+EXPLICIT_DESTINATION_PLATFORMS = ("workbuddy", "deepseek", "harness", "custom")
 
 
 class InstallError(RuntimeError):
@@ -57,7 +58,7 @@ class InstallError(RuntimeError):
 
 
 def default_destination(platform: str) -> Path:
-    if platform in ("workbuddy", "custom"):
+    if platform in EXPLICIT_DESTINATION_PLATFORMS:
         raise InstallError("destination_required", "请先确认该 Agent 的本地技能目录并提供 --destination；不猜路径。WorkBuddy 也可使用上传技能入口。")
     if platform == "codex":
         modern = Path.home() / ".agents" / "skills" / SKILL_NAME
@@ -70,6 +71,83 @@ def default_destination(platform: str) -> Path:
         "claude-code": Path.home() / ".claude" / "skills",
     }
     return roots[platform] / SKILL_NAME
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    import stat
+
+    for current in (path, *path.parents):
+        if current.exists() and (
+            current.is_symlink()
+            or getattr(current.lstat(), "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        ):
+            return True
+    return False
+
+
+def discover_installed_targets(workspaces: Iterable[str] | None = None) -> list[tuple[str, Path]]:
+    candidates: list[tuple[str, Path]] = [
+        ("codex", Path.home() / ".agents" / "skills" / SKILL_NAME),
+        ("codex", Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "skills" / SKILL_NAME),
+        ("antigravity", Path.home() / ".gemini" / "config" / "skills" / SKILL_NAME),
+        ("antigravity-cli", Path.home() / ".gemini" / "antigravity-cli" / "skills" / SKILL_NAME),
+        ("claude-code", Path.home() / ".claude" / "skills" / SKILL_NAME),
+    ]
+    for workspace in workspaces or ():
+        ws_root = Path(workspace).expanduser()
+        if not ws_root.is_dir():
+            continue
+        candidates.append(("antigravity", ws_root / ".agents" / "skills" / SKILL_NAME))
+        candidates.append(("claude-code", ws_root / ".claude" / "skills" / SKILL_NAME))
+    found: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    for platform, raw_path in candidates:
+        absolute = raw_path.expanduser().absolute()
+        if not (absolute / "SKILL.md").is_file():
+            continue
+        if _is_reparse_or_symlink(absolute):
+            continue
+        resolved = absolute.resolve()
+        key = os.path.normcase(str(resolved))
+        if key not in seen:
+            seen.add(key)
+            found.append((platform, resolved))
+    return found
+
+
+def sync_all_installed(args: argparse.Namespace) -> dict[str, Any]:
+    if args.destination:
+        raise InstallError("conflicting_options", "--all-installed 不能与 --destination 同时使用。")
+    source = resolve_source(args.source)
+    source_info = validate_skill(source)
+    targets = discover_installed_targets(args.workspace)
+    if not targets:
+        raise InstallError(
+            "no_installed_targets",
+            "未在已知位置发现已安装的 lark-ttoc-video-intake；请指定 --platform 或 --destination。",
+        )
+    results: list[dict[str, Any]] = []
+    for platform, destination in targets:
+        child_args = argparse.Namespace(
+            source=str(source),
+            platform=platform,
+            destination=str(destination),
+            dry_run=args.dry_run,
+            json=args.json,
+            all_installed=False,
+            workspace=[],
+        )
+        results.append(install(child_args))
+    return {
+        "ok": True,
+        "status": "would_sync" if args.dry_run else "synced",
+        "version": source_info["version"],
+        "source": str(source),
+        "target_count": len(results),
+        "targets": results,
+        "private_data_preserved": True,
+        **({"dry_run": True} if args.dry_run else {}),
+    }
 
 
 def runtime_config_path() -> Path:
@@ -319,12 +397,33 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source", help="Release folder or a parent containing the Skill folder")
     parser.add_argument("--platform", choices=PLATFORMS, default="codex", help="Target agent platform")
     parser.add_argument("--destination", help="Override the selected platform Skill destination")
+    parser.add_argument(
+        "--all-installed",
+        action="store_true",
+        help="Update every existing installed copy across known Agent skill directories and --workspace roots",
+    )
+    parser.add_argument(
+        "--workspace",
+        action="append",
+        default=[],
+        help="Additional project workspace root to inspect when using --all-installed (repeatable)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Validate and show the plan without copying")
     parser.add_argument("--json", action="store_true", help="Print structured JSON")
     return parser
 
 
 def print_human(result: dict[str, Any]) -> None:
+    if result.get("status") in ("synced", "would_sync"):
+        heading = "检查通过，可同步更新所有已安装平台" if result.get("dry_run") else "已完成多平台同步更新"
+        print(f"{heading}：v{result.get('version')}（共 {result.get('target_count', 0)} 处）")
+        for item in result.get("targets", []):
+            print(f"- [{item.get('platform')}] {item.get('destination')} -> {item.get('status')}")
+            if item.get("backup"):
+                print(f"  旧版本备份：{item['backup']}")
+        print("个人路径、客户映射、防重账本、日志和飞书凭证均未复制或覆盖。")
+        print("请新建对应平台会话加载新版本。")
+        return
     messages = {
         "installed": "安装完成",
         "updated": "更新完成",
@@ -349,7 +448,7 @@ def print_human(result: dict[str, Any]) -> None:
 def main() -> int:
     args = build_parser().parse_args()
     try:
-        result = install(args)
+        result = sync_all_installed(args) if args.all_installed else install(args)
     except (InstallError, OSError, UnicodeError) as error:
         payload = error.as_dict() if isinstance(error, InstallError) else {"code": "filesystem_error", "message": str(error)}
         result = {"ok": False, "error": payload}

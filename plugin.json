@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "lark-ttoc-video-intake",
-  "version": "1.6.8",
+  "version": "1.7.0",
   "description": "Scan locally edited videos, match each client in a Feishu Base, upload one video per record, and prevent duplicates with a local SHA-256 ledger."
 }
